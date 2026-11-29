@@ -46,7 +46,7 @@ NAN = "protocol_20261028-120000.json"        # 이 검사가 만드는 NaN 이 �
 FMT_ERR = "파일 형식 오류 · 쓰는 프로그램 확인"
 # 화면에 두지 않는 글 — 설명문 · 질문형 제목 · 번호 이야기 단계(승인 시안 2026-11-04 의 문장 금지 원칙, 시안 tool/scan.sh 와 같은 목록)
 RENDER_BAN = (r"이 화면이 답하는 질문", r"어디서 틀렸나", r"왜 틀렸나", r"결론", r"읽는 법", r"세는 법", r"하는 법", r"질문",
-              r"(^|\n)\s*[1-4]\s*(결론|어디서|왜|결정)", r"—", r"(?<!dB)Hz", r"셀 코드", r"잰다|재는|재서")
+              r"(^|\n)\s*[1-4]\s*(결론|어디서|왜|결정)", r"—", r"(?<!dB-)Hz", r"셀 코드", r"잰다|재는|재서")
 
 
 def _load(path):
@@ -500,7 +500,8 @@ def test_live_page_reads_the_server_and_nothing_outside():
 def test_rail_screens_do_not_say_hz():
     rail_js = SRC[SRC.index("// ───── 5-2. 레일 시험"):SRC.index("// ───── 6. 세트 등록")]
     for text in (LIVE, rail_js):
-        assert not re.search(r"(?<!dB)Hz", text)                                        # 'Hz' 대신 '1초마다' (dBHz 는 C/N0 단위)
+        assert not re.search(r"(?<!dB-)Hz", text)                                       # 'Hz' 대신 '1초마다' (dB-Hz 는 C/N0 단위)
+        assert "신호 세기" not in text and "dBHz" not in text                         # C/N0 · dB-Hz 로 통일(사용자 11-27)
 
 
 def test_cloud_deploy_carries_the_same_live_page():
@@ -596,7 +597,7 @@ def test_new_rail_screens_use_only_the_agreed_words():
     for text in (q, live):
         for w in ("셀 코드", "잰다", "—", "도크", "선별 제외", "QC 대기", "잠정", "실외 하늘", "테라스", "넘친 값", "셀 GPS 중앙값", "수신 끊김"):
             assert w not in text, w
-        assert not re.search(r"(?<!dB)Hz", text)
+        assert not re.search(r"(?<!dB-)Hz", text)
     for w in ("합격 · 불합격 · 재시험", "칸 바꿔 재시험", "출하 제외", "판단 보류", "조치 없음", "QC 판정 대기", "GPS 수신 품질", "이동 속도 정확도", "움직임 판단 응답"):
         assert w in q, w
     for w in RENDER_BAN:                                                                # 새 화면 글자에는 설명문 · 질문형 제목이 없다(그려진 화면은 진입점 검사가 본다)
@@ -711,3 +712,78 @@ console.log(JSON.stringify({pos:a.pos,first1:a.slots[0][0],first3:a.slots[2][0],
     assert "칸 자리 확인 안 됨" in body and "판정 기록의 배치를 보세요" in body and "sigRow(" in body
     assert "if(dm.slots){" in body and "sigCardsHtml(shown)" in body                                    # 칸 자리를 모르면 그림 대신 셀 카드 격자(번호 순)
     assert "`끊김 ${agoTxt(c.age+old)}`" in LIVE                                                         # 끊긴 뒤 칸 안 시간도 머리 줄과 같은 기준
+
+@pytest.mark.skipif(NODE is None, reason="node 없음")
+def test_criteria_cn0_unit_reads_db_hz_on_screen():
+    """판정 파일(rail_v1.json)의 cn0_sim 단위 · rule 글자는 그대로 두고, 기준 요약(critShort)과 단위(uu)만 화면에서 'dB-Hz' 로(총괄 11-30)."""
+    first = lambda k: SRC[SRC.index(k):].splitlines()[0]
+    lines = [first("const num=v=>"), first("const fmt="), first("const fmtA="),
+             first("const cnUnit="), SRC[SRC.index("const critShort="):SRC.index("/* ---- QC 판정")], first("const uu=")]
+    lines.append("const r1=critShort({label:'C/N0',c:{rule:'43.5522 dB'+'Hz 이상 (무리 중앙 48)',status:'제안값'}});")
+    lines.append("const r2=critShort({label:'C/N0',c:{value:[40,50],unit:'dB'+'Hz'}});")
+    lines.append("console.log(JSON.stringify({r1,r2,u:uu('dB'+'Hz'),s:uu('s'),m:uu('mm/s'),e:uu('')}));")
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "crit.js"
+        f.write_text("\n".join(lines), encoding="utf-8")
+        r = subprocess.run([NODE, str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert out["r1"] == "C/N0 43.5522 dB-Hz 이상 (무리 중앙 48) (제안값)"
+    assert out["r2"] == "C/N0 40.0 ~ 50.0 dB-Hz"
+    assert (out["u"], out["s"], out["m"], out["e"]) == ("dB-Hz", "초", "mm/s", "")
+
+
+@pytest.mark.skipif(NODE is None, reason="node 없음")
+def test_v4_item_unit_reads_db_hz_through_adapt_and_compare():
+    """판정 파일(qc_v4)이 셀 항목 단위로 싣는 C/N0 단위가 adaptRun(adaptV4) → itemVals(비교 화면 항목 표 · 그림 단위)에서 'dB-Hz' 로 나온다(QA 반려 11-30)."""
+    i = SRC.index("<script>", SRC.index("cloud-config.js")) + len("<script>")
+    body = SRC[i:SRC.index("</script>", i)]
+    k = body.index("function viewCmp(a,b){")                                          # adaptRun · itemVals 와 같은 자리(레일 절 안)
+    body = body[:k] + "globalThis.__T={adaptRun,itemVals};" + body[k:]
+    raw = (ROOT / "tests" / "fixtures" / "rail" / "protocol_20261029-172000.json").read_text(encoding="utf-8")
+    assert '"unit": "dB' + 'Hz"' in raw                                                  # 판정 파일 쪽 글자는 그대로(고치지 않는다)
+    stub = ("const P=new Proxy(function(){},{get:(t,k)=>k===Symbol.toPrimitive?()=>'':k==='then'?undefined:P,"
+            "apply:()=>P,construct:()=>P,set:()=>true});"
+            "for(const k of ['document','window','localStorage','sessionStorage','location','navigator','history','matchMedia',"
+            "'requestAnimationFrame','ResizeObserver','MutationObserver','IntersectionObserver','addEventListener','setInterval',"
+            "'setTimeout','fetch','getComputedStyle','CSS','Image','HTMLElement','Element','Node'])globalThis[k]=P;"
+            "console.error=()=>{};")
+    tail = ("const raw=JSON.parse(require('fs').readFileSync(process.argv[2],'utf8'));"
+            "const m=__T.adaptRun('protocol_20261029-172000.json',raw);"
+            "const iv=Object.values(__T.itemVals(m));"
+            "process.stdout.write('\\n'+JSON.stringify({ver:m.ver,items:m.items.filter(x=>/cn0/.test(x.id)).map(x=>x.unit),"
+            "cmp:iv.filter(x=>/cn0/.test(x.id)).map(x=>x.unit),any:JSON.stringify(m.items)+JSON.stringify(iv)}));")
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "v4.js"
+        f.write_text(stub + "\n" + body + "\n" + tail, encoding="utf-8")
+        r = subprocess.run([NODE, str(f), str(ROOT / "tests" / "fixtures" / "rail" / "protocol_20261029-172000.json")],
+                           capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert out["ver"] != "v1" and out["items"] and out["cmp"]                           # v4 판정 파일 · C/N0 항목이 있다
+    assert set(out["items"]) == {"dB-Hz"} and set(out["cmp"]) == {"dB-Hz"}              # 항목 표 머리 · 비교 그림 단위
+    assert "dB" + "Hz" not in out["any"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node 없음")
+def test_rail_screens_draw_no_raw_cn0_unit():
+    """판정 기록의 단위를 화면에 그리는 길 모두에서 'dB-Hz' 만 나온다(총괄 11-30 · QA 반려 v3 덧붙임).
+    판정 파일에 C/N0 불합격 · 사유('cn0_sim <값> dB?Hz 기준 밖') · 근거 · 기준 글자를 넣고 회차 · 비교 · 세트 화면이 쓰는 HTML 을 모두 모은다."""
+    i = SRC.index("<script>", SRC.index("cloud-config.js")) + len("<script>")
+    raw_unit = "dB" + "Hz"
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "body.js"
+        f.write_text(SRC[i:SRC.index("</script>", i)], encoding="utf-8")
+        r = subprocess.run([NODE, str(ROOT / "tests" / "rail_render_probe.js"), str(f),
+                            str(ROOT / "tests" / "fixtures" / "rail" / "protocol_20261029-172000.json")],
+                           capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert out["err"] is None, out["err"]                                              # 세 화면이 끝까지 그려졌다
+    assert out["nRun"] > 0 and out["nCmp"] > out["nRun"] and out["nAll"] > out["nCmp"]   # 회차 · 비교 · 세트 화면 모두 글자를 썼다
+    assert out["setWhyFail"] is True                                                   # 불합격 사유 길을 실제로 탔다
+    assert out["hits"] == 0, out["around"]                                             # 그려진 HTML 에 판정 파일 단위 글자 0건
+    assert out["setWhyHit"] is False and out["model"] is False                         # 세트 화면 사유 · 회차 모델에도 없다
+    assert out["dbhz"] >= 1                                                            # 비교 화면 항목 단위는 dB-Hz
+    assert raw_unit in (ROOT / "tests" / "fixtures" / "rail" / "protocol_20261029-172000.json").read_text(encoding="utf-8")   # 판정 파일은 그대로
+

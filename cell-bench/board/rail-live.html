@@ -290,7 +290,7 @@ html.embed .top .logo,html.embed .top .ttl,html.embed #theme,html.embed #toBoard
 <main class="lv" id="lv">
   <section class="card" id="sigCard" aria-label="셀 신호">
     <div class="card-h"><h2>셀 신호</h2>
-      <div class="lg"><span>C/N0 = 평균 신호 세기 dBHz</span><span>차이 = 독 셀 중앙값과의 차이</span><span><span class="mono">N A D F R</span> 위치 상태</span></div>
+      <div class="lg"><span>C/N0 = 위성 평균 (dB-Hz)</span><span>차이 = 독 셀 중앙값과의 차이</span><span><span class="mono">N A D F R</span> 위치 상태</span></div>
       <div class="r" id="sigAt"></div></div>
     <div class="sig-sum" id="sigSum"></div>
     <div class="sig-head" id="sigHead"></div>
@@ -335,7 +335,7 @@ html.embed .top .logo,html.embed .top .ttl,html.embed #theme,html.embed #toBoard
    ====================================================================== */
 const STALE_S=5;        // 셀의 age_s 가 이보다 크면 그 칸을 '수신 끊김'으로 그린다(그리기 규칙 — 판정 아님)
 // 레일 위 독 그림(2026-11-27 사용자): 레일 길이 2,008 mm(아래 '시험 조건' 그림의 RAIL_MM 1,816 은 이동 범위 눈금이라 다르다)와
-// 색 문턱 — 신호 세기 30 이하 · 30 초과 ~ 35 이하 · 35 초과(사용자 요청 그대로, 이 그림에만 · 번호 목록은 색 없음)
+// 색 문턱 — C/N0 30 이하 · 30 초과 ~ 35 이하 · 35 초과(사용자 요청 그대로, 이 그림에만 · 번호 목록은 색 없음)
 // 위치 눈금 주의(QA 11-27): motor.pos_mm 의 0 은 원점(home, 왼쪽 끝)이고 이동 길이는 약 1,816 mm 라, 2,008 mm 눈금 위 독 자리는 수십 mm 어긋날 수 있다 — 정확한 값은 머리 줄 '레일 위치'
 const DOCK_RAIL_MM=2008, SIG_LV=[30,35];
 // 기종 등록부(motionbench/criteria/cell_models.json)의 cell_models.check 로 '읽을 수 있는 형식'이 확인된 셀. 여기 없는 셀은 값 대신 '판정 불가 · 기종 확인 필요'.
@@ -567,7 +567,7 @@ const agoTxt=s=>s<120?`${Math.round(s)}초`:s<7200?`${Math.round(s/60)}분`:`${M
 // old: 셀 신호 칸이 굳은 값을 그리는 중이면 그 파일이 쓰인 뒤 지난 초(머리 줄과 같은 기준), 받는 중이면 null
 const sigAge=(c,old)=>old!=null?`끊김 ${agoTxt(c.age+old)}`:c.lost?`끊김 ${agoTxt(c.age)}`:`${fmt(c.age,1)}초 전`;
 const sigDiff=(c,m)=>{const d=!c.lost&&num(c.cn0)&&num(m)?Math.round(c.cn0-m):null;return d==null?'':d===0?'±0':(d>0?'+':'−')+Math.abs(d);};
-const sigTitle=(s,c)=>`${esc(s)} · 위치 상태 ${esc(c.fix||'없음')} · C/N0 ${fmt(c.cn0,0)} dBHz · 위성 ${fmt(c.sats,0)} · 잔량 ${fmt(c.bat,0)} %`;
+const sigTitle=(s,c)=>`${esc(s)} · 위치 상태 ${esc(c.fix||'없음')} · C/N0 ${fmt(c.cn0,0)} dB-Hz · 위성 ${fmt(c.sats,0)} · 잔량 ${fmt(c.bat,0)} %`;
 // '자세히' 목록 한 줄 — 칸 자리는 쓰지 않는다(자리는 위 그림). 기준 셀이면 번호 옆에 R1 ~ R4. 색 띠는 그림과 같은 단계
 function sigRow(c,m,old,ref){
   const s=c.s, tag=ref?` · ${ref}`:'';
@@ -576,14 +576,14 @@ function sigRow(c,m,old,ref){
   return `<div class="sr ${band}" title="${sigTitle(s,c)}"><span class="n">${esc(s)}${tag}</span><span><span class="fx${nofix?' n':''}">${esc(c.fix||'–')}</span></span>`
     +`<span><b>${fmt(c.cn0,0)}</b></span><span class="d">${sigDiff(c,m)}</span><span><b>${fmt(c.sats,0)}</b></span><span>${num(c.bat)?fmt(c.bat,0)+' %':'–'}</span><span class="a">${sigAge(c,old)}</span></div>`;
 }
-/* ---------- 3-D. 레일 위 독 그림(2026-11-27 사용자 확인 모형 2판) — 그림이 주인공: 독 칸 하나하나가 셀 카드(번호 · 신호 세기 · 위성 수 · 색),
+/* ---------- 3-D. 레일 위 독 그림(2026-11-27 사용자 확인 모형 2판) — 그림이 주인공: 독 칸 하나하나가 셀 카드(번호 · C/N0 · 위성 수 · 색),
    위치를 못 잡은 칸(위치 상태 N · 없음)은 굵은 점선 테두리. 위에서 본 레일 E-RAM8-S · 왼쪽 장비실(원점 쪽) · 지금 독 위치 · 1 ~ 4행(1행 왼쪽) × 6칸(위 1칸 → 아래 6칸 · 체인 쪽) ·
    네 모서리 기준 셀 R1(1행 1칸 쪽) · R2(1행 6칸 쪽 · 체인) · R3(4행 1칸 쪽) · R4(4행 6칸 쪽 · 체인) — R&D 기준 셀 설계 22. 값은 dockModel 이 받은 것만 ---------- */
 const dTxt=v=>num(v)?String(Math.round(v*10)/10):'–';
 const sigWord=x=>!x?'미확인':x.empty?'빈 칸':x.none?'기록 없음':x.unk?'판정 불가':x.lost?'끊김':null;
 function sigCardSvg(x,y,w,h,c,label,tag,big){
   const wd=sigWord(c), nf=!wd&&noFix(c);
-  return `<g><title>${esc(label)}${c&&c.sn?' · '+esc(c.sn):''}${wd?' · '+wd:` · ${dTxt(c.cn0)} dBHz · 위성 ${dTxt(c.sats)} · 위치 상태 ${esc(c.fix||'없음')}`}</title>`
+  return `<g><title>${esc(label)}${c&&c.sn?' · '+esc(c.sn):''}${wd?' · '+wd:` · ${dTxt(c.cn0)} dB-Hz · 위성 ${dTxt(c.sats)} · 위치 상태 ${esc(c.fix||'없음')}`}</title>`
     +`<rect class="${lvOf(c)}${c&&c.empty?' emp':''}" x="${x}" y="${y}" width="${w}" height="${h}" rx="5"/>`+(nf?`<rect class="nf" x="${x+2.5}" y="${y+2.5}" width="${w-5}" height="${h-5}" rx="4"/>`:'')
     +`<text class="mono mut" x="${x+8}" y="${y+15}" font-size="11">${esc(tag)}</text>`
     +(!wd&&c.fix?`<text class="mono" x="${x+w-8}" y="${y+15}" text-anchor="end" font-size="11" font-weight="700">${esc(c.fix)}</text>`:'')
@@ -617,7 +617,7 @@ function railDock(svg,m){
 // 칸 자리를 모를 때 — 셀 카드를 번호 순 격자로(자리는 주장하지 않는다)
 function sigCardsHtml(xs){
   return '<div class="sig-cards">'+xs.map(x=>{const wd=sigWord(x), nf=!wd&&noFix(x);
-    return `<div class="scc ${lvOf(x)}${nf?' nf':''}" title="${esc(x.sn)}${wd?' · '+wd:` · ${dTxt(x.cn0)} dBHz · 위성 ${dTxt(x.sats)} · 위치 상태 ${esc(x.fix||'없음')}`}">`
+    return `<div class="scc ${lvOf(x)}${nf?' nf':''}" title="${esc(x.sn)}${wd?' · '+wd:` · ${dTxt(x.cn0)} dB-Hz · 위성 ${dTxt(x.sats)} · 위치 상태 ${esc(x.fix||'없음')}`}">`
       +`<div class="h"><span>${esc(x.sn)}${x.ref?' · '+x.ref:''}</span><b>${wd?'':esc(x.fix||'')}</b></div>`
       +`<div class="v">${wd?'–':dTxt(x.cn0)}</div><div class="s">${wd||'위성 '+dTxt(x.sats)}</div></div>`;}).join('')+'</div>';
 }
@@ -645,8 +645,8 @@ function drawSig(){
   $('sigSum').innerHTML=`<div class="sbx lv1"><b>${n.r}</b><span>빨강</span></div><div class="sbx lv2"><b>${n.y}</b><span>노랑</span></div>`
     +`<div class="sbx lv3"><b>${n.g}</b><span>초록</span></div><div class="sbx lvx"><b>${n.x}</b><span>끊김</span></div>`;
   const H=[['슬라이더 위치 (원점 기준)',dm.pos!=null?`${fmt(dm.pos,0)} mm`:'미확인',''],
-    [v.cond.refCells?'독 셀 중앙값':'C/N0 중앙값',num(m)?`${fmt(m,0)} dBHz`:'–',use.length?`${fmt(mn(cn),0)} ~ ${fmt(mx(cn),0)}`:''],
-    ...(v.cond.refCells?[['기준 셀 중앙값',refUse.length?`${dTxt(med(refUse.map(c=>c.cn0)))} dBHz`:'–','']]:[]),
+    [v.cond.refCells?'독 셀 중앙값':'C/N0 중앙값',num(m)?`${fmt(m,0)} dB-Hz`:'–',use.length?`${fmt(mn(cn),0)} ~ ${fmt(mx(cn),0)}`:''],
+    ...(v.cond.refCells?[['기준 셀 중앙값',refUse.length?`${dTxt(med(refUse.map(c=>c.cn0)))} dB-Hz`:'–','']]:[]),
     ['받는 셀',`${live.length}`,''],
     ['시험',esc(v.test||'미확인'),`세트 ${esc(v.cond.set)} · 독 ${esc(v.cond.dock)}${src&&src.name?` · 배치 ${esc(src.name)}`:''}`]];
   $('sigHead').innerHTML=H.map(([k,b,s])=>`<span>${k}<b>${b}</b>${s?`<small>${s}</small>`:''}</span>`).join('');
@@ -662,7 +662,7 @@ function drawSig(){
   const have=all.filter(c=>num(c.age)).sort((a,b)=>sigRank(cellView(v,a.s))-sigRank(cellView(v,b.s))||+a.s-+b.s);
   const none=all.filter(c=>!num(c.age)).map(c=>c.s).sort((a,b)=>+a-+b);
   $('sigMoreSum').textContent=`자세히 · 셀 ${have.length}대 (문제 셀 먼저)`;
-  $('sigGrid').innerHTML=have.length?'<div class="sig-list"><div class="sr hd"><span>셀</span><span>위치 상태</span><span>C/N0 dBHz</span><span>차이</span><span>위성</span><span>잔량</span><span>받은 지</span></div>'
+  $('sigGrid').innerHTML=have.length?'<div class="sig-list"><div class="sr hd"><span>셀</span><span>위치 상태</span><span>C/N0 dB-Hz</span><span>차이</span><span>위성</span><span>잔량</span><span>받은 지</span></div>'
     +have.map(c=>sigRow(c,m,old,refOf[c.s])).join('')+'</div>':'<div class="empty sig-empty"><b>받은 셀 없음</b></div>';
   const st=v.stray||[];
   $('sigStray').innerHTML=(st.length?'<span>배치표에 없는 셀</span>'+st.map(s=>`<span class="lz s-idle"><span class="mono">${esc(s)}</span>${sigOk(s)?'':' · 판정 불가 · 기종 확인 필요'}</span>`).join(''):'')
@@ -695,7 +695,7 @@ function drawDiagram(){
   const cv=CELLVAL&&!cvNA(CELLVAL)?CELLVAL:cvDefault(v.part);   // 고른 값이 이 파트에 없으면 이 파트의 기본값(고른 것은 기억해 두었다가 A 로 돌아오면 쓴다)
   // 칸 값 고르기 · 범례
   $('cellVal').innerHTML=CV_OPTS.map(([k,l])=>{const na=cvNA(k);return `<button type="button" data-cv="${k}" aria-pressed="${cv===k}" ${na?'disabled title="파트 A 에만 있는 값"':''}>${l}</button>`;}).join('');
-  $('cellVal').insertAdjacentHTML('beforeend',`<span class="cvu mono">${{cn0:'dBHz',sog:'mm/s',err:'km/h',pos:'m'}[cv]}</span>`);
+  $('cellVal').insertAdjacentHTML('beforeend',`<span class="cvu mono">${{cn0:'dB-Hz',sog:'mm/s',err:'km/h',pos:'m'}[cv]}</span>`);
   $('cellVal').querySelectorAll('button').forEach(b=>b.onclick=()=>{CELLVAL=b.dataset.cv;drawDiagram();});
   $('diaLg').innerHTML='<span><i></i>움직임 판단 꺼짐</span><span><i class="mv"></i>움직임 판단 켜짐</span><span><i class="lost"></i>수신 손실</span><span class="mono">A · R · N</span><span>고정 종류</span>';
   const out=[]; const P=s=>out.push(s);
@@ -1026,15 +1026,15 @@ const LANES={
   A:[{t:'원래 속도 · 장면',u:'km/h',s:[{k:'gpsK',band:['gpsKMin','gpsKMax'],c:'d1',lab:'셀 원래 속도'},{k:'sceneK',c:'truth',lab:'장면'}],z0:true,rob:0.0036,noval:true},
      {t:'위치 오차',u:'m',s:[{k:'posMed',band:['posMin','posMax'],c:'d1',lab:'중앙값'}],z0:true},
      {t:'셀 수',u:'대',s:[{k:'movN',c:'d1',area:true,lab:'움직임 판단 켜짐'},{k:'fixN',c:'ink',step:true,lab:'위치 고정'},{k:'lostN',c:'bad',step:true,lab:'수신 손실'}],dom:'n',h:96,ids:true},
-     {t:'신호 세기 C/N0',u:'dBHz',s:[{k:'cn0Med',band:['cn0Min','cn0Max'],c:'d1',lab:'중앙값'}]}],
+     {t:'C/N0',u:'dB-Hz',s:[{k:'cn0Med',band:['cn0Min','cn0Max'],c:'d1',lab:'중앙값'}]}],
   C:[{t:'모터 위치',u:'mm',s:[{k:'pos',c:'ink',lab:'모터'}],dom:[0,RAIL_MM]},
      {t:'원래 속도 · 모터 속도',u:'mm/s',s:[{k:'gps',band:['gpsMin','gpsMax'],c:'d1',lab:'셀 원래 속도'},{k:'v',c:'ink',lab:'모터 속도'}],z0:true,rob:1,noval:true},
      {t:'셀 수',u:'대',s:[{k:'movN',c:'d1',area:true,lab:'움직임 판단 켜짐'},{k:'lostN',c:'bad',step:true,lab:'수신 손실'}],dom:'n',h:96,ids:true},
-     {t:'신호 세기 C/N0',u:'dBHz',s:[{k:'cn0Med',band:['cn0Min','cn0Max'],c:'d1',lab:'중앙값'}]}],
+     {t:'C/N0',u:'dB-Hz',s:[{k:'cn0Med',band:['cn0Min','cn0Max'],c:'d1',lab:'중앙값'}]}],
   B:[{t:'모터 위치',u:'mm',s:[{k:'pos',c:'ink',lab:'모터'}],dom:[0,RAIL_MM]},
      {t:'원래 속도 · 장면 · 모터 속도',u:'mm/s',s:[{k:'gps',band:['gpsMin','gpsMax'],c:'d1',lab:'셀 원래 속도'},{k:'sceneMM',c:'truth',lab:'장면'},{k:'v',c:'ink',lab:'모터 속도'}],z0:true,rob:1,noval:true},
      {t:'셀 수',u:'대',s:[{k:'movN',c:'d1',area:true,lab:'움직임 판단 켜짐'},{k:'lostN',c:'bad',step:true,lab:'수신 손실'}],dom:'n',h:96,ids:true},
-     {t:'신호 세기 C/N0',u:'dBHz',s:[{k:'cn0Med',band:['cn0Min','cn0Max'],c:'d1',lab:'중앙값'}]}]
+     {t:'C/N0',u:'dB-Hz',s:[{k:'cn0Med',band:['cn0Min','cn0Max'],c:'d1',lab:'중앙값'}]}]
 };
 function nice(lo,hi,z0){
   if(!num(lo)||!num(hi)){lo=0;hi=1;}
