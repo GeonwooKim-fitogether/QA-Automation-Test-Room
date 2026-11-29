@@ -718,7 +718,7 @@ def test_criteria_cn0_unit_reads_db_hz_on_screen():
     """판정 파일(rail_v1.json)의 cn0_sim 단위 · rule 글자는 그대로 두고, 기준 요약(critShort)과 단위(uu)만 화면에서 'dB-Hz' 로(총괄 11-30)."""
     first = lambda k: SRC[SRC.index(k):].splitlines()[0]
     lines = [first("const num=v=>"), first("const fmt="), first("const fmtA="),
-             SRC[SRC.index("const cnUnit="):SRC.index("/* ---- QC 판정")], first("const uu=")]
+             first("const cnUnit="), SRC[SRC.index("const critShort="):SRC.index("/* ---- QC 판정")], first("const uu=")]
     lines.append("const r1=critShort({label:'C/N0',c:{rule:'43.5522 dB'+'Hz 이상 (무리 중앙 48)',status:'제안값'}});")
     lines.append("const r2=critShort({label:'C/N0',c:{value:[40,50],unit:'dB'+'Hz'}});")
     lines.append("console.log(JSON.stringify({r1,r2,u:uu('dB'+'Hz'),s:uu('s'),m:uu('mm/s'),e:uu('')}));")
@@ -731,3 +731,35 @@ def test_criteria_cn0_unit_reads_db_hz_on_screen():
     assert out["r1"] == "C/N0 43.5522 dB-Hz 이상 (무리 중앙 48) (제안값)"
     assert out["r2"] == "C/N0 40.0 ~ 50.0 dB-Hz"
     assert (out["u"], out["s"], out["m"], out["e"]) == ("dB-Hz", "초", "mm/s", "")
+
+
+@pytest.mark.skipif(NODE is None, reason="node 없음")
+def test_v4_item_unit_reads_db_hz_through_adapt_and_compare():
+    """판정 파일(qc_v4)이 셀 항목 단위로 싣는 C/N0 단위가 adaptRun(adaptV4) → itemVals(비교 화면 항목 표 · 그림 단위)에서 'dB-Hz' 로 나온다(QA 반려 11-30)."""
+    i = SRC.index("<script>", SRC.index("cloud-config.js")) + len("<script>")
+    body = SRC[i:SRC.index("</script>", i)]
+    k = body.index("function viewCmp(a,b){")                                          # adaptRun · itemVals 와 같은 자리(레일 절 안)
+    body = body[:k] + "globalThis.__T={adaptRun,itemVals};" + body[k:]
+    raw = (ROOT / "tests" / "fixtures" / "rail" / "protocol_20261029-172000.json").read_text(encoding="utf-8")
+    assert '"unit": "dB' + 'Hz"' in raw                                                  # 판정 파일 쪽 글자는 그대로(고치지 않는다)
+    stub = ("const P=new Proxy(function(){},{get:(t,k)=>k===Symbol.toPrimitive?()=>'':k==='then'?undefined:P,"
+            "apply:()=>P,construct:()=>P,set:()=>true});"
+            "for(const k of ['document','window','localStorage','sessionStorage','location','navigator','history','matchMedia',"
+            "'requestAnimationFrame','ResizeObserver','MutationObserver','IntersectionObserver','addEventListener','setInterval',"
+            "'setTimeout','fetch','getComputedStyle','CSS','Image','HTMLElement','Element','Node'])globalThis[k]=P;"
+            "console.error=()=>{};")
+    tail = ("const raw=JSON.parse(require('fs').readFileSync(process.argv[2],'utf8'));"
+            "const m=__T.adaptRun('protocol_20261029-172000.json',raw);"
+            "const iv=Object.values(__T.itemVals(m));"
+            "process.stdout.write('\\n'+JSON.stringify({ver:m.ver,items:m.items.filter(x=>/cn0/.test(x.id)).map(x=>x.unit),"
+            "cmp:iv.filter(x=>/cn0/.test(x.id)).map(x=>x.unit),any:JSON.stringify(m.items)+JSON.stringify(iv)}));")
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "v4.js"
+        f.write_text(stub + "\n" + body + "\n" + tail, encoding="utf-8")
+        r = subprocess.run([NODE, str(f), str(ROOT / "tests" / "fixtures" / "rail" / "protocol_20261029-172000.json")],
+                           capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert out["ver"] != "v1" and out["items"] and out["cmp"]                           # v4 판정 파일 · C/N0 항목이 있다
+    assert set(out["items"]) == {"dB-Hz"} and set(out["cmp"]) == {"dB-Hz"}              # 항목 표 머리 · 비교 그림 단위
+    assert "dB" + "Hz" not in out["any"]

@@ -3324,6 +3324,8 @@ V.perf={nav:'perf',crumb:()=>[['성능 비교']],
 // 셸의 이름과 부딪치지 않게 함수 하나 안에 둔다. 실시간 화면은 따로 board/rail-live.html(GET /rail-live).
 (function(){
 // <rail-adapt> 어댑터 — 판정 파일(v1 · v4)을 화면 모델로. 이 블록은 바깥 이름을 쓰지 않는다(검사가 이 블록만 떼어 돌린다)
+// 판정 파일(R&D 기준)의 C/N0 단위 글자는 고치지 않고 화면에서만 'dB-Hz' 로 보인다(총괄 결정 11-30, 용어 통일 11-27)
+const cnUnit=s=>String(s).replace(/dB(H)z/g,'dB-$1z');
 const SUPPORTED=['v4'];                     // conditions.protocol 이 이 목록에 없으면 '이 판은 아직 지원 안 함'. 칸이 없고 v1 모양이면 v1
 const GPS_RE=/^(gps_move|pos_|sog_)/;       // sky=repeater 인 파일에서 참고으로 보일 GPS 항목(v4 7-2)
 const ORDER=['rx','clock','fw','complete','imu','gate','gate_on','gate_off','gate_share','gps_move','gps_rx','lock','pos_h','cn0_sim','sog_band','pos_move','sog_lag','turn'];
@@ -3379,7 +3381,7 @@ function adaptV4(m,raw){
     const xs=X(id);if(xs.some(x=>x.verdict==='flag'||num(x.z)))return'rv';if(xs.some(x=>x.verdict==='pass'||x.verdict==='fail'))return'pf';return'info';};
   const items=ids.map(id=>{let kind=kindOf(id);const forced=rep&&GPS_RE.test(id);if(forced)kind='info';
     const u=(X(id).find(x=>x.unit)||{}).unit;
-    return{id,label:LABEL[id]||id,unit:u||'',kind,crit:crit[id]||null,forced};});
+    return{id,label:LABEL[id]||id,unit:u?cnUnit(u):'',kind,crit:crit[id]||null,forced};});   // 판정 파일 단위는 화면에서만 dB-Hz 로(총괄 11-30)
   const K=Object.fromEntries(items.map(i=>[i.id,i]));
   const CM={};
   for(const [s,c] of Object.entries(cells)){
@@ -3503,8 +3505,6 @@ const reasonText=r=>String(r).replace(/^([a-z][a-z_0-9]*)(?=\s)/,id=>LABEL[id]||
 function basisOf(raw){const cr=(raw&&raw.criteria)||{}, pf=[], rv=[];
   for(const [id,c] of Object.entries(cr))(c.kind==='합불'?pf:rv).push({id,label:LABEL[id]||id,c});
   return{pf,rv,ver:raw&&raw.criteria_version||null,tentative:pf.some(x=>x.c.status==='제안값')};}
-// 판정 파일(R&D 기준)의 C/N0 단위 글자는 고치지 않고 화면에서만 'dB-Hz' 로 보인다(총괄 결정 11-30, 용어 통일 11-27)
-const cnUnit=s=>String(s).replace(/dB(H)z/g,'dB-$1z');
 const critShort=x=>{const c=x.c, v=c.value, u=c.unit?' '+cnUnit(c.unit):'';
   const t=c.rule?cnUnit(c.rule):Array.isArray(v)?`${fmtA(v[0])} ~ ${fmtA(v[1])}${u}`:num(v)?`≤ ${fmtA(v)}${u}`:'기준 미정';
   return `${x.label} ${t}${c.status==='제안값'?' (제안값)':''}`;};
