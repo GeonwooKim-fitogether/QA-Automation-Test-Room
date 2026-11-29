@@ -3328,10 +3328,10 @@ const SUPPORTED=['v4'];                     // conditions.protocol 이 이 목�
 const GPS_RE=/^(gps_move|pos_|sog_)/;       // sky=repeater 인 파일에서 참고으로 보일 GPS 항목(v4 7-2)
 const ORDER=['rx','clock','fw','complete','imu','gate','gate_on','gate_off','gate_share','gps_move','gps_rx','lock','pos_h','cn0_sim','sog_band','pos_move','sog_lag','turn'];
 const LABEL={rx:'수신',clock:'시각 차',fw:'펌웨어',complete:'자료 완전성',imu:'IMU 출발 속도 변화',gate:'움직임 판단',gate_on:'출발 뒤 켜지기까지',gate_off:'멈춘 뒤 꺼지기까지',gate_share:'움직이는 동안 켜져 있던 비율',
-  gps_move:'GPS 움직임',gps_rx:'GPS 수신 상태',lock:'장면 고정',pos_h:'정지 수평 위치 오차',cn0_sim:'신호 세기 C/N0',sog_band:'속도 구간별 원래 속도',pos_move:'움직일 때 수평 위치 오차',sog_lag:'속도 추종 지연',turn:'방향 전환 지연',
-  gps:'GNSS',r_share:'RTK 고정 비율',cn0:'신호 세기 C/N0',sats:'위성 수',still_speed:'정지 속도 잡음',r_p95_mm:'정지 위치 95 %'};   // 화면 표기 — 동적 벤치 시험 용어표(2026-11-03) 3절
-const UNIT={rx:'%',clock:'ms',complete:'%',gate_on:'s',gate_off:'s',gate_share:'%',gps_rx:'%',lock:'s',pos_h:'m',cn0_sim:'dBHz',pos_move:'m',sog_lag:'s',turn:'s',
-  r_share:'%',cn0:'dBHz',sats:'개',still_speed:'mm/s',r_p95_mm:'mm',imu:'비율'};
+  gps_move:'GPS 움직임',gps_rx:'GPS 수신 상태',lock:'장면 고정',pos_h:'정지 수평 위치 오차',cn0_sim:'C/N0',sog_band:'속도 구간별 원래 속도',pos_move:'움직일 때 수평 위치 오차',sog_lag:'속도 추종 지연',turn:'방향 전환 지연',
+  gps:'GNSS',r_share:'RTK 고정 비율',cn0:'C/N0',sats:'위성 수',still_speed:'정지 속도 잡음',r_p95_mm:'정지 위치 95 %'};   // 화면 표기 — 동적 벤치 시험 용어표(2026-11-03) 3절
+const UNIT={rx:'%',clock:'ms',complete:'%',gate_on:'s',gate_off:'s',gate_share:'%',gps_rx:'%',lock:'s',pos_h:'m',cn0_sim:'dB-Hz',pos_move:'m',sog_lag:'s',turn:'s',
+  r_share:'%',cn0:'dB-Hz',sats:'개',still_speed:'mm/s',r_p95_mm:'mm',imu:'비율'};
 const VMAP={pass:'합격',fail:'불합격',flag:'이상치',info:'참고',hold:'미판정',void:'무효'};   // 7-6 의 5 — 표기
 const KIND={'합불':'pf','살펴봄':'rv','정보용':'info','보류':'hold'};                          // 7-6 의 7 — criteria.<id>.kind
 const num=v=>typeof v==='number'&&isFinite(v);
@@ -3561,7 +3561,7 @@ const HELP={
     <ol class="hsteps"><li><b>시험 실행</b> 운전자가 세트를 도크에 꽂고 세 시험을 돌립니다.</li><li><b>자동 판정</b> 판정 SW 가 시험마다 셀 합격 · 불합격을 냅니다.</li>
       <li><b>QC 판정</b> 담당자가 세트를 펼쳐 합격이 아닌 셀의 조치를 고르고, 세트 최종 판정을 저장합니다.</li><li><b>재시험</b> 재시험 셀은 자리를 바꿔 한 번 더 시험합니다. 다시 불합격이면 선별 제외합니다.</li></ol>`,
   tests:()=>`${PART_ORDER.map((p,i)=>{const T=TESTS[p],D={
-      A:[['재는 것','셀 사이 균일성 — 신호 세기 · 위치 잡음 · 수신. 정확도 자체를 재는 시험은 아닙니다'],['방법','셀 정지 · 레일 정지 · 시뮬레이터가 정지 궤적을 재생'],['비교 대상','같은 세트 24대의 분포와 시나리오 좌표'],['주요 항목','신호 세기 C/N0 · 정지 위치 오차 · 위치 고정 유지율'],['소요','약 25분 + 첫 고정 대기']],
+      A:[['재는 것','셀 사이 균일성 — C/N0 · 위치 잡음 · 수신. 정확도 자체를 재는 시험은 아닙니다'],['방법','셀 정지 · 레일 정지 · 시뮬레이터가 정지 궤적을 재생'],['비교 대상','같은 세트 24대의 분포와 시나리오 좌표'],['주요 항목','C/N0 · 정지 위치 오차 · 위치 고정 유지율'],['소요','약 25분 + 첫 고정 대기']],
       C:[['재는 것','셀이 움직임을 알아채는 시점과 IMU 응답'],['방법','레일이 가속도 계단(50 · 500 mm/s²)으로 왕복 · 시뮬레이터는 정지 궤적'],['정답','레일 엔코더'],['주요 항목','감지 시작 지연 · 감지 비율 · IMU 응답'],['소요','약 8분']],
       B:[['재는 것','동작 감지에서 필터 속도 · 거리까지 제품 전체'],['방법','레일과 시뮬레이터가 같은 속도(300 mm/s)로 함께 출발'],['정답','레일 엔코더 (GNSS 원시 값은 시나리오)'],['주요 항목','GNSS 이동 비율 · 속도 추종 지연 · 장비 출발 차'],['소요','약 6분']]}[p];
       return `<details class="hd-d" ${i===0?'open':''} id="h-${p}"><summary>${T.f}<span class="lz sm ol">파트 ${p}</span></summary><p class="en">${T.en}</p>${kv(D)}</details>`;}).join('')}
@@ -3583,7 +3583,7 @@ const HELP={
       ['신호 환경','셀이 받는 GNSS 신호의 출처 — 시뮬레이터 · 중계기 · 실외','Signal source'],['시나리오','시뮬레이터가 재생하는 위성 신호 파일','Scenario'],
       ['도크 · 자리','셀 24대를 꽂는 받침(4열 × 6행)과 그 칸. 예: B2','Dock · Slot'],['회차','같은 시험을 한 번 돌린 것','Run'],['동작 감지','셀 펌웨어가 움직임을 알아채는 기능','Motion detection'],
       ['원시 속도','GNSS 모듈이 낸 속도 그대로','Raw SOG'],['필터 속도','동작 감지를 거쳐 펌웨어가 걸러 낸 속도','Filtered speed'],['첫 위치 고정 시간','신호를 받기 시작해 처음 위치를 잡기까지','TTFF'],
-      ['C/N0','위성 신호 세기','Carrier-to-noise density'],['레일 엔코더','레일 위치를 재는 센서. 움직임 시험의 정답','Encoder'],['판정 SW 버전','판정 프로그램의 버전(커밋)','Judge version'],['프로토콜','시험 절차 판 — 지금 v4','Protocol']]
+      ['C/N0','셀이 받는 위성 신호의 품질 값. 단위 dB-Hz, 클수록 좋음','Carrier-to-noise density'],['레일 엔코더','레일 위치를 재는 센서. 움직임 시험의 정답','Encoder'],['판정 SW 버전','판정 프로그램의 버전(커밋)','Judge version'],['프로토콜','시험 절차 판 — 지금 v4','Protocol']]
       .map(([k,v,e])=>`<tr><td><b>${k}</b><span class="en">${e}</span></td><td>${v}</td></tr>`).join('')}</tbody></table>`};
 function helpEl(){let h=$('railHelp');if(h)return h;
   h=document.createElement('aside');h.id='railHelp';h.className='rail hd';h.setAttribute('role','dialog');h.setAttribute('aria-label','도움말');h.hidden=true;document.body.appendChild(h);
@@ -3635,7 +3635,7 @@ const pLetter=p=>(PART[p]&&p!=='미확인')||String(p).split(' · ').every(x=>PA
 const pName=p=>`${pLetter(p)}${PT(p).n}`;
 const pL=p=>p==='미확인'?'파트 미확인':`파트 ${p}`;
 // 항목 — 이름은 LABEL(용어표 3절), 단위만 화면에서 덧붙인다
-const ITEM={rx:{u:'%'},clock:{u:'ms'},imu:{u:'÷ 모터'},gps_rx:{u:'%'},cn0_sim:{u:'dBHz'}};
+const ITEM={rx:{u:'%'},clock:{u:'ms'},imu:{u:'÷ 모터'},gps_rx:{u:'%'},cn0_sim:{u:'dB-Hz'}};
 const iName=id=>LABEL[id]||id;
 const uu=u=>u==='s'?'초':u||'';
 const iUnit=(id,u)=>(ITEM[id]&&ITEM[id].u)||uu(u||UNIT[id]);
