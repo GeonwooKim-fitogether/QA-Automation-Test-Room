@@ -712,3 +712,22 @@ console.log(JSON.stringify({pos:a.pos,first1:a.slots[0][0],first3:a.slots[2][0],
     assert "칸 자리 확인 안 됨" in body and "판정 기록의 배치를 보세요" in body and "sigRow(" in body
     assert "if(dm.slots){" in body and "sigCardsHtml(shown)" in body                                    # 칸 자리를 모르면 그림 대신 셀 카드 격자(번호 순)
     assert "`끊김 ${agoTxt(c.age+old)}`" in LIVE                                                         # 끊긴 뒤 칸 안 시간도 머리 줄과 같은 기준
+
+@pytest.mark.skipif(NODE is None, reason="node 없음")
+def test_criteria_cn0_unit_reads_db_hz_on_screen():
+    """판정 파일(rail_v1.json)의 cn0_sim 단위 · rule 글자는 그대로 두고, 기준 요약(critShort)과 단위(uu)만 화면에서 'dB-Hz' 로(총괄 11-30)."""
+    first = lambda k: SRC[SRC.index(k):].splitlines()[0]
+    lines = [first("const num=v=>"), first("const fmt="), first("const fmtA="),
+             SRC[SRC.index("const cnUnit="):SRC.index("/* ---- QC 판정")], first("const uu=")]
+    lines.append("const r1=critShort({label:'C/N0',c:{rule:'43.5522 dB'+'Hz 이상 (무리 중앙 48)',status:'제안값'}});")
+    lines.append("const r2=critShort({label:'C/N0',c:{value:[40,50],unit:'dB'+'Hz'}});")
+    lines.append("console.log(JSON.stringify({r1,r2,u:uu('dB'+'Hz'),s:uu('s'),m:uu('mm/s'),e:uu('')}));")
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "crit.js"
+        f.write_text("\n".join(lines), encoding="utf-8")
+        r = subprocess.run([NODE, str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert out["r1"] == "C/N0 43.5522 dB-Hz 이상 (무리 중앙 48) (제안값)"
+    assert out["r2"] == "C/N0 40.0 ~ 50.0 dB-Hz"
+    assert (out["u"], out["s"], out["m"], out["e"]) == ("dB-Hz", "초", "mm/s", "")

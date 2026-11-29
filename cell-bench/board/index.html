@@ -3503,8 +3503,10 @@ const reasonText=r=>String(r).replace(/^([a-z][a-z_0-9]*)(?=\s)/,id=>LABEL[id]||
 function basisOf(raw){const cr=(raw&&raw.criteria)||{}, pf=[], rv=[];
   for(const [id,c] of Object.entries(cr))(c.kind==='합불'?pf:rv).push({id,label:LABEL[id]||id,c});
   return{pf,rv,ver:raw&&raw.criteria_version||null,tentative:pf.some(x=>x.c.status==='제안값')};}
-const critShort=x=>{const c=x.c, v=c.value, u=c.unit?' '+c.unit:'';
-  const t=c.rule?c.rule:Array.isArray(v)?`${fmtA(v[0])} ~ ${fmtA(v[1])}${u}`:num(v)?`≤ ${fmtA(v)}${u}`:'기준 미정';
+// 판정 파일(R&D 기준)의 C/N0 단위 글자는 고치지 않고 화면에서만 'dB-Hz' 로 보인다(총괄 결정 11-30, 용어 통일 11-27)
+const cnUnit=s=>String(s).replace(/dB(H)z/g,'dB-$1z');
+const critShort=x=>{const c=x.c, v=c.value, u=c.unit?' '+cnUnit(c.unit):'';
+  const t=c.rule?cnUnit(c.rule):Array.isArray(v)?`${fmtA(v[0])} ~ ${fmtA(v[1])}${u}`:num(v)?`≤ ${fmtA(v)}${u}`:'기준 미정';
   return `${x.label} ${t}${c.status==='제안값'?' (제안값)':''}`;};
 
 /* ---- QC 판정 — 세트 단위. 판정 파일과 따로 둔다(파일은 시험 PC 가 쓰고 결과판은 읽기만) ---- */
@@ -3637,7 +3639,7 @@ const pL=p=>p==='미확인'?'파트 미확인':`파트 ${p}`;
 // 항목 — 이름은 LABEL(용어표 3절), 단위만 화면에서 덧붙인다
 const ITEM={rx:{u:'%'},clock:{u:'ms'},imu:{u:'÷ 모터'},gps_rx:{u:'%'},cn0_sim:{u:'dB-Hz'}};
 const iName=id=>LABEL[id]||id;
-const uu=u=>u==='s'?'초':u||'';
+const uu=u=>u==='s'?'초':u?cnUnit(u):'';
 const iUnit=(id,u)=>(ITEM[id]&&ITEM[id].u)||uu(u||UNIT[id]);
 const DEC={pass:['합격','s-ok'],fail:['불합격','s-bad'],retest:['재시험','s-warn']};
 const RACT={retest:'칸 바꿔 재시험',exclude:'출하 제외',hold:'판단 보류',none:'조치 없음'};
