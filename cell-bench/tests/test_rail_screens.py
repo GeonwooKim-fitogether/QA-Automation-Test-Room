@@ -763,3 +763,27 @@ def test_v4_item_unit_reads_db_hz_through_adapt_and_compare():
     assert out["ver"] != "v1" and out["items"] and out["cmp"]                           # v4 판정 파일 · C/N0 항목이 있다
     assert set(out["items"]) == {"dB-Hz"} and set(out["cmp"]) == {"dB-Hz"}              # 항목 표 머리 · 비교 그림 단위
     assert "dB" + "Hz" not in out["any"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node 없음")
+def test_rail_screens_draw_no_raw_cn0_unit():
+    """판정 기록의 단위를 화면에 그리는 길 모두에서 'dB-Hz' 만 나온다(총괄 11-30 · QA 반려 v3 덧붙임).
+    판정 파일에 C/N0 불합격 · 사유('cn0_sim <값> dB?Hz 기준 밖') · 근거 · 기준 글자를 넣고 회차 · 비교 · 세트 화면이 쓰는 HTML 을 모두 모은다."""
+    i = SRC.index("<script>", SRC.index("cloud-config.js")) + len("<script>")
+    raw_unit = "dB" + "Hz"
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "body.js"
+        f.write_text(SRC[i:SRC.index("</script>", i)], encoding="utf-8")
+        r = subprocess.run([NODE, str(ROOT / "tests" / "rail_render_probe.js"), str(f),
+                            str(ROOT / "tests" / "fixtures" / "rail" / "protocol_20261029-172000.json")],
+                           capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert out["err"] is None, out["err"]                                              # 세 화면이 끝까지 그려졌다
+    assert out["nRun"] > 0 and out["nCmp"] > out["nRun"] and out["nAll"] > out["nCmp"]   # 회차 · 비교 · 세트 화면 모두 글자를 썼다
+    assert out["setWhyFail"] is True                                                   # 불합격 사유 길을 실제로 탔다
+    assert out["hits"] == 0, out["around"]                                             # 그려진 HTML 에 판정 파일 단위 글자 0건
+    assert out["setWhyHit"] is False and out["model"] is False                         # 세트 화면 사유 · 회차 모델에도 없다
+    assert out["dbhz"] >= 1                                                            # 비교 화면 항목 단위는 dB-Hz
+    assert raw_unit in (ROOT / "tests" / "fixtures" / "rail" / "protocol_20261029-172000.json").read_text(encoding="utf-8")   # 판정 파일은 그대로
+

@@ -3390,10 +3390,11 @@ function adaptV4(m,raw){
       let j=VMAP[x.verdict]||null;
       if(K[id].kind==='rv'&&x.verdict==='pass')j='정상 범위';   // 살펴봄 항목이 정상 범위(7-2 의 '이상치' 과 짝)
       if(K[id].forced&&j&&j!=='미판정')j='참고';                    // sky=repeater 의 GPS 항목
-      it[id]={j,v:x.value,z:x.z,why:x.basis||null};}
+      it[id]={j,v:x.value,z:x.z,why:x.basis?cnUnit(x.basis):null};}
     const flags=Array.isArray(v.flags)?v.flags:[];
-    CM[s]={s,verdict:VMAP[v.overall]||'기타',reasons:Array.isArray(v.reasons)?v.reasons:[],why:(v.reasons||[]).join(' · ')||null,
-      review:flags.map(id=>({id,값:I[id]?I[id].value:null,z:I[id]?I[id].z:null,basis:I[id]?I[id].basis:null})),items:it,dock:c.dock||null};
+    const rs=(Array.isArray(v.reasons)?v.reasons:[]).map(cnUnit);              // 불합격 사유 글의 단위도 화면에서만 dB-Hz 로
+    CM[s]={s,verdict:VMAP[v.overall]||'기타',reasons:rs,why:rs.join(' · ')||null,
+      review:flags.map(id=>({id,값:I[id]?I[id].value:null,z:I[id]?I[id].z:null,basis:I[id]&&I[id].basis?cnUnit(I[id].basis):null})),items:it,dock:c.dock||null};
   }
   m.items=items;m.cells=CM;m.rig=rigOf(raw.rig);m.counts=countV(CM);m.group=raw.group||{};m.crit=crit;
   // 그림 3 — 속도별 값
@@ -3500,7 +3501,7 @@ const tName=(p,full)=>p==='미확인'?'파트 미확인':String(p).split(' · ')
 const skyName=v=>SKY[v]||v, siteName=v=>SITE[v]||v, modelName=v=>MODEL[v]||v;
 const dockPos=d=>d&&num(d.col)&&num(d.row)?`${'ABCDEFGH'[d.col-1]||d.col}${d.row}`:'–';
 // 판정 근거 글자의 항목 키(rx 등)를 화면 이름으로 — 뜻은 바꾸지 않는다
-const reasonText=r=>String(r).replace(/^([a-z][a-z_0-9]*)(?=\s)/,id=>LABEL[id]||id);
+const reasonText=r=>cnUnit(String(r).replace(/^([a-z][a-z_0-9]*)(?=\s)/,id=>LABEL[id]||id));
 // 판정 파일의 기준 — 셀 판정에 들어가는 합부 항목과, 판정에 안 들어가는 관찰 항목
 function basisOf(raw){const cr=(raw&&raw.criteria)||{}, pf=[], rv=[];
   for(const [id,c] of Object.entries(cr))(c.kind==='합불'?pf:rv).push({id,label:LABEL[id]||id,c});
