@@ -29,7 +29,7 @@
     {
       "term": "감쇠-0 · 감쇠-18 · 감쇠-없음",
       "meaning": "감쇠(dB) 모듈 값 · LabSat 쪽",
-      "source": "qc-tests.md 1-1절"
+      "source": "qc-tests.md 1-1절 · 뜻은 2026-11-27 사용자 지시"
     },
     {
       "term": "배치-12 · 배치-24",
