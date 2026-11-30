@@ -319,3 +319,18 @@ def test_imu_static_axes_is_the_production_qc_formula():
     assert G.imu_static_axes([0, 2048 + 100, 0], [0, 0, 0], crit)["acc_bad"] == ["y"]       # 경계 100 은 넘음(미만이 통과)
     assert G.imu_static_axes([0, 2048, 0], [0, -40, 39.9], crit)["gyro_bad"] == ["y"]
     assert G.imu_static_axes([99.9, 2048 - 99.9, -99.9], [39.9, -39.9, 0], crit)["ok"]
+
+
+def test_imu_move_cell_needs_every_stage_in_range():
+    """IMU-MOVE 0.2 — 운전-가속 다섯 단계 모두 0.85 ~ 1.15(경계 포함) 안이면 합격, 한 단계라도 밖이면 불합격, 값 없는 단계만 있으면 재측정."""
+    crit = G.criteria("IMU-MOVE")
+    assert (crit["version"], crit["speed_ratio_lo"], crit["speed_ratio_hi"], crit["stages_mm_s2"]) == ("0.2", 0.85, 1.15, [500, 1000, 2000, 4000, 8000])
+    ok = {500: 0.933, 1000: 0.996, 2000: 0.94, 4000: 0.916, 8000: 0.867}           # 11-20 10692 묶음 B
+    assert G.imu_move_cell(ok, crit) == {"status": G.PASS, "out": [], "missing": []}
+    bad = {500: 0.963, 1000: 0.947, 2000: 0.883, 4000: 0.885, 8000: 0.70}          # 11-20 10695 — 8 m/s² 하나만 밖
+    assert G.imu_move_cell(bad, crit)["status"] == G.FAIL and G.imu_move_cell(bad, crit)["out"] == [8000]
+    edge = {a: 0.85 for a in crit["stages_mm_s2"]} | {8000: 1.15}
+    assert G.imu_move_cell(edge, crit)["status"] == G.PASS                               # 경계는 안
+    gap = dict(ok) | {500: None}
+    assert G.imu_move_cell(gap, crit) == {"status": G.RETEST, "out": [], "missing": [500]}
+    assert G.imu_move_cell(dict(bad) | {500: None}, crit)["status"] == G.FAIL            # 벗어난 단계가 있으면 값이 모자라도 불합격
