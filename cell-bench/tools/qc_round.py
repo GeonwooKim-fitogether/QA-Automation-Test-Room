@@ -151,7 +151,7 @@ def gps_ready(ls: LabSat, scene: str, say, tap=None, test: str = "GNSS-MOVE", ou
             rebooted = True
             bad = unlocked()
             say(f"장면 {scene} — {reboot_after_s:.0f}초 지나도 못 잡은 셀 {len(bad)}대 {bad} — 원격 재부팅")
-            stop_tap(tap); reboot(bad, say)
+            stop_tap(tap); reboot(bad, say, expect=None, storage_check=False)   # 시험 중 못 잡은 셀만 — 대수는 뒤의 기다림이 본다
             tap = start_tap(test, minutes, (out or DATA) / "tap.log"); time.sleep(8)
     fx, n = fixed_count()
     if fx >= need:
@@ -173,10 +173,23 @@ def locked() -> list[int]:
     return sorted(int(k) for k, x in c.items() if x.get("age_s") is not None and x["age_s"] < 10 and x.get("fix") in FIX_MODES)
 
 
-def reboot(serials: list[int], say) -> dict:
+_NO_EXPECT = object()
+
+
+def reboot(serials: list[int], say, *, expect=_NO_EXPECT, storage_check: bool = True) -> dict:
     """측정으로 돌아가는 재부팅(0x26) — 상태 묻기 뒤에 보낸다. 장면이 2026 → 2023 으로 뒤로 가면 셀이 위치를 오래 못 잡는데
     (2026-10-30 · 11-02 실측), 원격 재부팅으로 바로 다시 잡았다(11-02 16:55, 19대). 라이브 포트를 쓰므로 tap 을 멈춘 뒤 부른다.
-    물은 셀마다의 상태 응답 {셀: CellResult}(배터리 · 저장 크기 size)를 돌려준다 — 시험 전 저장량 확인(storage_ready)이 쓴다."""
+    물은 셀마다의 상태 응답 {셀: CellResult}(배터리 · 저장 크기 size)를 돌려준다 — 시험 전 저장량 확인(storage_ready)이 쓴다.
+    장비 측정이 거치는 공용 길목이라 두 가지를 여기서 막는다(2026-11-30: 따로 짠 측정 스크립트가 실행기의 저장량 확인을 건너뛰어 셀 저장이
+    가득 찬 일이 세 번째였다). 측정 스크립트는 LabSat 재생 · 레일 이동 전에 이 함수를 부르므로, 멈추면 장비에 닿기 전이다.
+      expect — 재부팅 뒤 측정으로 돌아와야 하는 대수(배치 대수). 꼭 적는다 — 실시간 목록으로 세면 가득 찬 셀(실시간 데이터가 끊김)이
+        이미 빠져 있다. 돌아온 셀이 이보다 적으면 멈춘다. None 은 대수 확인을 끈다 — 실행기 안에서 위치를 못 잡은 셀만 다시 깨울 때
+        (뒤의 위치 잡기 기다림이 대수를 본다)와 storage_ready(뒤의 dock_count_ok 가 센다)만 쓴다.
+      storage_check — 저장 rail_cells.WARN_MB 이상인 셀(지우기 안 되는 펌웨어 NO_DELETE 는 빼고)이 있으면 멈춘다.
+        시험 전 확인이 이미 지난 뒤 다시 깨우는 자리와 storage_ready(자기가 비운다)는 끈다."""
+    if expect is _NO_EXPECT:
+        raise SystemExit("qc_round.reboot — expect(재부팅 뒤 측정으로 돌아와야 하는 배치 대수)를 적는다. "
+                         "실시간 목록으로 세면 가득 찬 셀이 빠진다 — 장비를 움직이기 전에 멈춘다")
     from dataclasses import replace
     from cellbench.cells import CellLink, LiveListener
     from cellbench.config import Config
@@ -195,7 +208,21 @@ def reboot(serials: list[int], say) -> dict:
             say(f"측정으로 돌아오지 않은 셀 {stuck} — 한 번 더 깨움 · 돌아옴 {sorted(s for s, r in again.items() if r.resume_s is not None)}")
     finally:
         lv.stop()
-    say(f"원격 재부팅 {len(res)}대 — 측정 복귀 {sum(1 for r in res.values() if r.resume_s is not None)}대")
+    back = sorted(s for s, r in res.items() if r.resume_s is not None)
+    say(f"원격 재부팅 {len(res)}대 — 측정 복귀 {len(back)}대")
+    if storage_check:
+        full = {s: r.size / rail_cells.MB for s, r in res.items()
+                if r.size is not None and s not in rail_cells.NO_DELETE and r.size / rail_cells.MB >= rail_cells.WARN_MB}
+        if full:
+            msg = ("저장 " + " · ".join(f"{s} {v:.0f} MB" for s, v in sorted(full.items()))
+                   + f" — {rail_cells.WARN_MB:.0f} MB 이상이라 장비를 움직이기 전에 멈춘다. 실행기의 저장량 확인(storage_ready)이나"
+                   " tools/qc_tests/full_cells_clear.py 로 받고 비운 뒤 다시 띄운다")
+            say(msg); raise SystemExit(msg)
+    if expect is not None and len(back) < expect:
+        msg = (f"재부팅 뒤 측정으로 돌아온 셀 {len(back)}대 < 배치 {expect}대 — 장비를 움직이기 전에 멈춘다. "
+               f"안 돌아온 셀 {sorted(set(serials) - set(back))} · 목록에 없는 배치 셀은 실시간 데이터가 끊긴 것(꺼짐 · 독 밖 · 저장 가득 참)이다. "
+               "가득 참이면 tools/qc_tests/full_cells_clear.py 로 받고 비운다")
+        say(msg); raise SystemExit(msg)
     return res
 
 
@@ -218,7 +245,7 @@ def storage_ready(layout: str, say) -> dict:
     want = rail_cells.serials(name)
     say(f"저장량 확인 — {name} 세트 셀마다 상태를 묻는다(물으면 셀이 측정으로 돌아가는 재부팅을 한다, 셀당 약 20초)")
     try:
-        res = reboot(want, say)
+        res = reboot(want, say, expect=None, storage_check=False)     # 자기가 비우고 남으면 멈춘다 · 대수는 dock_count_ok
     except rail_cells.PortBusy as e:
         msg = f"저장량 확인 — 라이브 포트를 다른 프로그램이 쓰고 있어 셀에 물을 수 없다. 다른 시험(실시간 기록)이 도는지 본다 ({e})"
         say(msg); raise SystemExit(msg)
@@ -286,7 +313,7 @@ def lock_ready(test: str, minutes: float, out: Path, say, need: int = LOCK_MIN):
     bad = unlocked()
     stop_tap(tap)
     say(f"5분 지나도 못 잡은 셀 {bad} — 원격 재부팅")
-    reboot(bad, say)
+    reboot(bad, say, expect=None, storage_check=False)              # 못 잡은 셀만 — 대수는 다음 wait_lock 이 본다
     tap = start_tap(test, minutes + LOCK_WAIT_S / 60 + 5, log)
     time.sleep(8)
     if not wait_lock(say, need=need):

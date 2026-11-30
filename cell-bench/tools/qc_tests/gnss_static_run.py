@@ -228,7 +228,7 @@ def main(argv=None) -> int:
         save()
         if len(heard) < a.min_cells:
             raise SystemExit(f"들리는 셀이 {len(heard)}대뿐(필요 {a.min_cells})")
-        Q.reboot([x for x in heard if x not in unj], say)
+        Q.reboot([x for x in heard if x not in unj], say, expect=a.min_cells)     # 저장량 · 돌아온 대수 확인(2026-11-30)
         say("다시 켬")
         tap_min = (a.rec_to - a.from_min) + 15
         tap = Q.start_tap(TEST, tap_min, out / "tap.log")
@@ -236,7 +236,7 @@ def main(argv=None) -> int:
 
         def restart_tap(bad, old):
             Q.stop_tap(old)
-            Q.reboot(bad, say)
+            Q.reboot(bad, say, expect=None, storage_check=False)     # 못 잡은 셀만 — 대수는 lock_dock 이 본다
             new = Q.start_tap(TEST, tap_min, out / "tap.log")
             time.sleep(8)
             return new

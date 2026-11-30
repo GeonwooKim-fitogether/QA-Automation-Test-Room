@@ -107,14 +107,14 @@ def drive(rec, say, a) -> int:
     tap_min = a.settle_min + a.rec_min + G.LOCK_MAX_S / 60 + 3
     for k in range(1, a.boots + 1):
         t_rb = time.time()
-        Q.reboot(boot, say)
+        Q.reboot(boot, say, expect=need)                              # 저장량 · 돌아온 대수 확인(2026-11-30)
         tap = Q.start_tap(TEST, tap_min, rec.out / "tap.log")
         time.sleep(8)
         last_rb = [time.time()]
 
         def restart_tap(bad, old):
             Q.stop_tap(old)
-            Q.reboot(bad, say)
+            Q.reboot(bad, say, expect=None, storage_check=False)      # 못 잡은 셀만 — 대수는 위치 잡기 기다림이 본다
             last_rb[0] = time.time()
             new = Q.start_tap(TEST, tap_min, rec.out / "tap.log")
             time.sleep(8)

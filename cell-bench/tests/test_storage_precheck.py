@@ -41,7 +41,7 @@ def cells(tmp_path, monkeypatch):
             (tmp_path / "cells_not_cleared.json").write_text(json.dumps({str(s): {"size_mb": 150.0} for s in left}), encoding="utf-8")
         monkeypatch.setattr(RC, "serials", lambda name: sorted([*sizes, *gone]))
 
-        def reboot(serials, say):
+        def reboot(serials, say, **kw):
             seen["reboot"].append(sorted(serials))
             return {s: CellResult(s, "ip", size=None if v is None else int(v * MB), error="상태 응답 없음" if v is None else None)
                     for s, v in sizes.items()}
@@ -131,7 +131,7 @@ def test_a_busy_live_port_stops_with_one_line(cells, monkeypatch):
     set_up, seen = cells
     set_up({10680: 12.0})
 
-    def busy(serials, say):
+    def busy(serials, say, **kw):
         raise PortBusy("60222")
 
     monkeypatch.setattr(Q, "reboot", busy)
