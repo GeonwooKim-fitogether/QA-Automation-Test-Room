@@ -124,6 +124,18 @@ def imu_static_axes(acc_lsb, gyro_lsb, crit: dict) -> dict:
     return {"acc_dev_lsb": acc, "gyro_lsb": gyr, "acc_bad": acc_bad, "gyro_bad": gyro_bad, "ok": not acc_bad and not gyro_bad}
 
 
+def imu_move_cell(ratios: dict, crit: dict) -> dict:
+    """IMU-MOVE 버전 0.2 — 셀 하나의 운전-가속 판정. ratios = {가속도(mm/s²): 그 단계 출발들의 속도 변화 비 중앙값 또는 None}.
+    단계(crit stages_mm_s2) 중 하나라도 비가 speed_ratio_lo ~ speed_ratio_hi(경계 포함) 밖이면 '불합격'. 벗어난 단계가 없는데 값이 없는 단계가
+    있으면 '재측정'(모든 단계를 재지 못했다). 다섯 단계가 모두 범위 안이면 '합격'."""
+    lo, hi = float(crit["speed_ratio_lo"]), float(crit["speed_ratio_hi"])
+    stages = [int(a) for a in crit["stages_mm_s2"]]
+    out = [a for a in stages if ratios.get(a) is not None and not lo <= float(ratios[a]) <= hi]
+    missing = [a for a in stages if ratios.get(a) is None]
+    status = FAIL if out else (RETEST if missing else PASS)
+    return {"status": status, "out": out, "missing": missing}
+
+
 def slot_table(crit: dict, cond: str) -> dict[str, float]:
     """조건(감쇠 · 꽂은 행)의 칸 기준값 표 {칸: dB(중앙 0)}. 없으면 빈 표 — 그때는 임시 기준을 쓴다."""
     return dict(((crit.get("slot_baseline") or {}).get(cond) or {}).get("values") or {})

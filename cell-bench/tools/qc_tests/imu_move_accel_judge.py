@@ -12,10 +12,13 @@
   · 영점: 운전 하나(멈춤에서 출발해 멈춤으로 끝남)의 실제 가속도 평균은 0 이므로, 운전 전체 IMU 평균 벡터(중력 + 영점)를 뺀다.
   · 레일 방향: 출발마다 낸 세 축 속도 변화 벡터들의 주된 방향(특잇값 분해). 시각 보정: 라이브로 잰 셀 시계 차에 −0.6 ~ +0.6초(0.005초 간격)를
     더해 가며 출발 속도 변화의 합이 가장 커지는 값(멈춤 출발이 정확한 시각에서만 최대가 된다).
-판정: 합격 기준은 아직 합의 전이라 단계별 거르기 파일(qc_gate)에는 적지 않는다. 옛 기준 0.85 ~ 1.15 밖이면 '살펴봄'으로만 표시한다.
-사용: python -X utf8 imu_move_accel_judge.py <기록 폴더> [<기록 폴더> ...] [--ftg <셀 기록 폴더>] [--min-runs 10]
+판정(기준 motionbench/criteria/qc_tests.json 의 IMU-MOVE 버전 0.2, 식은 motionbench.qc_gate.imu_move_cell): 셀마다 다섯 단계의 비가 모두
+0.85 ~ 1.15(경계 포함) 안이면 합격, 한 단계라도 밖이면 불합격, 벗어난 단계는 없는데 값이 없는 단계가 있으면 재측정. 셀별 판정은 imu_move_verdict.json 에 쓴다.
+--gate 를 주면 그 판정을 단계별 거르기 파일(data/qc_gate_<세트>.json)에도 적는다 — 거르기 파일로 앞 시험(GNSS-정지 · GNSS-이동 · IMU-정지)이
+'합격'이 아닌 셀은 판정 대상에서 빼고 적지 않는다. --out <폴더> 를 주면 결과 파일을 그 폴더에 쓴다(다시 판정 · 검토용, --gate 와 함께 쓰지 않는다).
+사용: python -X utf8 imu_move_accel_judge.py <기록 폴더> [<기록 폴더> ...] [--ftg <셀 기록 폴더>] [--min-runs 10] [--out <폴더>] [--gate]
       (같은 묶음이 끊겨 여러 폴더에 나뉘었으면 함께 준다 — 단계 폴더 이름의 가속도로 모은다. 정상 운전이 --min-runs 보다 적은 단계는 판정에 쓰지 않는다)
-결과: 첫 기록 폴더의 imu_accel_items.json"""
+결과: 첫 기록 폴더(또는 --out)의 imu_accel_items.json · imu_move_verdict.json"""
 from __future__ import annotations
 
 import json
@@ -29,7 +32,6 @@ import numpy as np
 V_MIN = 20.0          # 움직임으로 보는 모터 속도(mm/s)
 FIT_LO, FIT_HI = 0.2, 0.8   # 멈춤 출발 · 마지막 멈춤 시각을 맞출 때 쓰는 속도 범위(그 구간 최고 속도에 대한 비)
 XLAGS = np.arange(-0.2, 0.2001, 0.005)   # 시각 맞추기 범위(초) — 라이브로 잰 셀 시계 차가 이미 0.02초 안으로 맞다(2026-11-20 실측)
-REF_LO, REF_HI = 0.85, 1.15   # 옛 운전 기준 0.1 — 운전-가속에는 아직 합의 전, 살펴봄 표시에만
 
 
 def velocity(t, p, dt: float = 0.002, w: float = 0.02):
@@ -192,14 +194,27 @@ def main(argv=None) -> int:
     from motionbench import align as A
     P = J.P
     opt = lambda k, d=None: argv[argv.index(k) + 1] if k in argv else d
-    folders = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] not in ("--ftg", "--min-runs"))]
+    from motionbench import qc_gate as G
+    folders = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] not in ("--ftg", "--min-runs", "--out"))]
     if not folders:
         raise SystemExit(__doc__.splitlines()[-3])
+    out_dir = Path(opt("--out")) if opt("--out") else None
+    if out_dir and "--gate" in argv:
+        raise SystemExit("--out 과 --gate 는 함께 쓰지 않는다 — 다시 판정은 거르기 파일을 건드리지 않는다")
+    CR = G.criteria("IMU-MOVE")
+    LO, HI = float(CR["speed_ratio_lo"]), float(CR["speed_ratio_hi"])
     dirs = [J.DATA / f for f in folders]
     sums = [json.load(open(d / "summary.json", encoding="utf-8")) for d in dirs]
     ex = {}
     for s in sums:
         ex |= J.excluded(s)
+    GP = G.path((next((s["layout"] for s in sums if s.get("layout")), None) or "Y").split("-")[0], J.DATA)
+    GATE = G.load(GP) if "--gate" in argv else None
+    if GATE is not None:
+        gx = G.excluded(GATE, "IMU-MOVE")
+        if gx:
+            print(f"거르기 파일 {GP.name} 로 뺀 셀(앞 시험이 합격이 아님): " + " · ".join(f"{c}({w})" for c, w in sorted(gx.items())), flush=True)
+        ex |= gx
     ftg = Path(opt("--ftg") or next((s["ftg"] for s in sums if s.get("ftg")), "") or "")
     if not ftg.is_dir():
         raise SystemExit("셀 기록 폴더를 모른다 — --ftg 로 준다")
@@ -246,17 +261,37 @@ def main(argv=None) -> int:
             rows.append(row)
             print(f"{cell}: " + " | ".join(f"{k} 비 {v['ratio']} [{v['q1']}~{v['q3']}] 멈춤 {v['ratio_still']} 방향 {v['ratio_turn']} n{v['n']} 보정 {v['lag']:+.3f}s"
                                          for k, v in row.items() if isinstance(v, dict)), flush=True)
-    out = dirs[0] / "imu_accel_items.json"
+    dest = out_dir or dirs[0]
+    dest.mkdir(parents=True, exist_ok=True)
+    out = dest / "imu_accel_items.json"
     json.dump({"folders": folders, "ftg": str(ftg), "clock_offset_s": {f"a{a}": v for a, v in offs.items()}, "stages_used": used, "rows": rows},
               open(out, "w", encoding="utf-8"),
               ensure_ascii=False, indent=1)
-    print(f"\n요약 — 단계별 셀 중앙값의 분포 (합격 기준 합의 전 · 옛 기준 {REF_LO:g} ~ {REF_HI:g} 밖은 살펴봄)")
+    print(f"\n요약 — 단계별 셀 중앙값의 분포 (IMU-MOVE 기준 {CR['version']}: {LO:g} ~ {HI:g} 밖이면 그 단계 걸림)")
     for acc in sorted(stages):
         v = sorted((r[f"a{acc}"]["ratio"], r["cell"]) for r in rows if r.get(f"a{acc}"))
         if v:
             print(f"  {acc / 1000:g} m/s²: {len(v)}대 · 중앙 {st.median(x for x, _ in v):.3f} · 범위 {v[0][0]:.3f}({v[0][1]}) ~ {v[-1][0]:.3f}({v[-1][1]})"
-                  f" · 살펴봄 {[c for x, c in v if not REF_LO <= x <= REF_HI]}")
-    print(f"→ {out}")
+                  f" · 걸림 {[c for x, c in v if not LO <= x <= HI]}")
+    verdict = {"criteria": f"IMU-MOVE {CR['version']}", "folders": folders, "cells": {}}
+    print(f"\n셀별 판정 — 단계 {', '.join(f'{a / 1000:g}' for a in CR['stages_mm_s2'])} m/s² 모두 {LO:g} ~ {HI:g} 안이면 합격")
+    for r in rows:
+        ratios = {int(k[1:]): (v or {}).get("ratio") for k, v in r.items() if k.startswith("a")}
+        res = G.imu_move_cell(ratios, CR)
+        why = (" · ".join(f"{a / 1000:g} {ratios[a]:.3f}" if ratios.get(a) is not None else f"{a / 1000:g} 값 없음" for a in CR["stages_mm_s2"])
+               + f" m/s² (기준 {LO:g} ~ {HI:g})")
+        verdict["cells"][str(r["cell"])] = {"status": res["status"], "ratios": {str(a): ratios.get(a) for a in CR["stages_mm_s2"]},
+                                            "out": res["out"], "missing": res["missing"], "why": why}
+        print(f"  {r['cell']}: {res['status']} — {why}")
+        if GATE is not None:
+            G.record(GATE, r["cell"], "IMU-MOVE", res["status"], dirs[0].name, why)
+    n = {k: sum(1 for v in verdict["cells"].values() if v["status"] == k) for k in (G.PASS, G.RETEST, G.FAIL)}
+    json.dump(verdict, open(dest / "imu_move_verdict.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    if GATE is not None:
+        G.save(GP, GATE)
+    print(f"IMU-MOVE 합격 {n[G.PASS]} · 재측정 {n[G.RETEST]} · 불합격 {n[G.FAIL]}"
+          + (f" → 거르기 파일 {GP.name}" if GATE is not None else " (거르기 파일은 건드리지 않음 — 적으려면 --gate)"))
+    print(f"→ {out} · {dest / 'imu_move_verdict.json'}")
     return 0
 
 
