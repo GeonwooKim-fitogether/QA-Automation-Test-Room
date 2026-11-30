@@ -30,7 +30,9 @@ def test_threshold_and_slot_baseline_come_from_the_criteria_file():
     assert crit["cn0_drop_db"] == 3.0 and crit["hits_to_fail"] == 2 and crit["version"] == "0.3"
     assert "sats_min_pct" not in crit and crit["sats_basis"]["withdrawn"].startswith("2026-11-25")    # 위성 수 비율은 살펴봄(기준 0.3)
     assert (crit["read_check"]["sats_max_diff"], crit["read_check"]["cn0_max_diff_db"], crit["read_check"]["fix_max_diff_pct"]) == (1.0, 2.0, 20.0)
-    assert G.criteria("IMU-STATIC")["gyro_bias_max_dps"] == 2.0 and G.criteria("IMU-STATIC")["gravity_dev_max_mg"] == 50.0 and (G.criteria("IMU-MOVE")["speed_ratio_lo"], G.criteria("IMU-MOVE")["speed_ratio_hi"]) == (0.85, 1.15)
+    imu = G.criteria("IMU-STATIC")
+    assert (imu["version"], imu["acc_axis_max_lsb"], imu["gyro_axis_max_lsb"], imu["acc_gravity_lsb"]) == ("0.3", 100, 40, 2048)   # 생산 QC 프로그램과 같은 칸 수
+    assert imu["previous"]["0.2"]["gyro_bias_max_dps"] == 2.0 and imu["previous"]["0.2"]["gravity_dev_max_mg"] == 50.0 and (G.criteria("IMU-MOVE")["speed_ratio_lo"], G.criteria("IMU-MOVE")["speed_ratio_hi"]) == (0.85, 1.15)
     t = G.slot_table(crit, COND)
     assert len(t) == 12 and (t["1-3"], t["1-5"], t["3-1"], t["3-3"]) == (-4.6, 5.4, 4.4, -2.1)
     assert G.slot_table(crit, TMP) == {}
@@ -305,3 +307,15 @@ def test_recalc_drops_old_satellite_hits_and_the_unnumbered_cell():
     assert "1" not in new["cells"] and new["cells"]["10679"]["IMU-STATIC"] == {"status": G.PASS}
     assert new["cells"]["10681"]["GNSS-STATIC"]["status"] == G.PASS                  # 위성 6개(46 %)는 이제 살펴봄
     assert old["cells"]["10681"]["GNSS-STATIC"]["status"] == G.RETEST                # 원본은 그대로
+
+
+def test_imu_static_axes_is_the_production_qc_formula():
+    """IMU-STATIC 0.3 — 축마다, '미만'(QC 프로그램 qc.py 608 ~ 617행). y 축은 2048(1 g)을 뺀다. 크기로 보면 가려지는 수평축 하나의 오차도 잡는다."""
+    crit = G.criteria("IMU-STATIC")
+    ok = G.imu_static_axes([-60.3, 1999.0, -99.3], [1.8, -1.0, 2.4], crit)          # 11-19 10698 부팅 1 — z 99.3 칸은 통과
+    assert ok["ok"] and ok["acc_dev_lsb"][1] == -49.0
+    bad = G.imu_static_axes([-60.0, 1999.0, -105.0], [2.0, 0.0, 2.0], crit)         # 같은 셀 부팅 6 — z 105 칸
+    assert not bad["ok"] and bad["acc_bad"] == ["z"] and bad["gyro_bad"] == []
+    assert G.imu_static_axes([0, 2048 + 100, 0], [0, 0, 0], crit)["acc_bad"] == ["y"]       # 경계 100 은 넘음(미만이 통과)
+    assert G.imu_static_axes([0, 2048, 0], [0, -40, 39.9], crit)["gyro_bad"] == ["y"]
+    assert G.imu_static_axes([99.9, 2048 - 99.9, -99.9], [39.9, -39.9, 0], crit)["ok"]
