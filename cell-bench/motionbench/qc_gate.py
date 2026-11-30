@@ -111,6 +111,19 @@ def gnss_static_status(rounds: list[dict], hits_to_fail: int) -> str:
     return RETEST if judged and judged[-1]["hit"] else PASS
 
 
+def imu_static_axes(acc_lsb, gyro_lsb, crit: dict) -> dict:
+    """IMU-STATIC 버전 0.3 — 부팅 하나의 축마다 판정. 생산 QC 프로그램(fitogether-org/quality-control qc.py 608 ~ 617행)과 같은 식이다:
+    가속도 x · (y − 2048) · z 의 크기가 acc_axis_max_lsb 미만, 자이로 세 축의 크기가 gyro_axis_max_lsb 미만이면 통과('미만' — QC 프로그램과 같다).
+    acc_lsb · gyro_lsb 는 축마다 중앙값(칸, x · y · z 차례). 셀이 놓이는 방향은 모두 같다 — y 축이 1 g(사용자 2026-11-30)."""
+    off = float(crit["acc_gravity_lsb"])
+    acc = [float(acc_lsb[0]), float(acc_lsb[1]) - off, float(acc_lsb[2])]
+    gyr = [float(v) for v in gyro_lsb]
+    amax, gmax = float(crit["acc_axis_max_lsb"]), float(crit["gyro_axis_max_lsb"])
+    acc_bad = [ax for ax, v in zip("xyz", acc) if not abs(v) < amax]
+    gyro_bad = [ax for ax, v in zip("xyz", gyr) if not abs(v) < gmax]
+    return {"acc_dev_lsb": acc, "gyro_lsb": gyr, "acc_bad": acc_bad, "gyro_bad": gyro_bad, "ok": not acc_bad and not gyro_bad}
+
+
 def slot_table(crit: dict, cond: str) -> dict[str, float]:
     """조건(감쇠 · 꽂은 행)의 칸 기준값 표 {칸: dB(중앙 0)}. 없으면 빈 표 — 그때는 임시 기준을 쓴다."""
     return dict(((crit.get("slot_baseline") or {}).get(cond) or {}).get("values") or {})

@@ -67,19 +67,39 @@
    }
   },
   "IMU-STATIC": {
-   "version": "0.2",
-   "gyro_bias_max_dps": 2.0,
-   "rule": "자이로스코프 영점 오차가 한 부팅이라도 gyro_bias_max_dps 를 넘거나, 중력 크기가 한 부팅이라도 1 g 에서 gravity_dev_max_mg 넘게 벗어나면 '불합격'. 정지 잡음은 살펴봄(기준 없음)",
-   "status": "버전 0.2(2026-11-19 사용자 결정): 자이로 2 °/s 확정, 중력 ±50 mg 실험값",
-   "gravity_dev_max_mg": 50.0,
+   "version": "0.3",
+   "acc_axis_max_lsb": 100,
+   "gyro_axis_max_lsb": 40,
+   "acc_gravity_lsb": 2048,
+   "rule": "부팅마다 0.1초 값의 축마다 중앙값(칸)으로 |acc_x| · |acc_y − acc_gravity_lsb| · |acc_z| 가 acc_axis_max_lsb 미만이고 자이로 세 축의 크기가 gyro_axis_max_lsb 미만이면 그 부팅 통과. 한 부팅이라도 넘으면 '불합격'. 중력 크기 · 자이로 영점 크기 · 정지 잡음은 살펴봄(기준 없음)",
+   "status": "버전 0.3(2026-11-30 사용자 결정 '축마다로 맞추기'): 운영 중인 생산 QC 프로그램의 IMU 보정 확인과 같은 식 · 같은 칸 수. 이미 운영 중인 QC 정지 시험을 보완하는 방식이고, 기준이 다르면 쓰는 사람이 헷갈린다",
+   "unit": "가속도 ±16 g · 1칸 0.488 mg(100칸 ≈ 49 mg, 1 g = 2048칸) · 자이로 ±2000 dps · 1칸 0.07 °/s(40칸 = 2.8 °/s, 1 °/s = 14.29칸)",
    "basis": {
-    "datasheet": "LSM6DSOX DS12814 Rev 4 p.10 Mechanical characteristics (Fitstack 품목 SMT18-0063 Rev B 첨부 'lsm6dsox (1).pdf'). 모두 Typ 값 · 각주 1 'Typical specifications are not guaranteed'",
-    "gyro": "G_TyOff ±1 dps(Typ) → 기준 2 °/s = 대표값의 2배. 실측 정상 셀 0.20 ~ 1.06 °/s(11-19 23대, 단위 1 °/s = 14.29 LSB). 11-09 · 11-10 의 0.1 ~ 0.9 °/s 는 옛 단위(16.4) 값이라 약 1.15 배 하면 같은 눈금이다",
-    "gyro_unit": "셀 펌웨어 0.99.71 main_imu.c 516행 lsm6dsox_gy_full_scale_set(LSM6DSOX_2000dps) · 원값 그대로 기록 → LSM6DSOX ±2000 dps 감도 70 mdps/LSB(DS12814 Rev 4 p.10) → 1 °/s = 14.29 LSB(판정 도구 raw_layer.DPS_LSB, 2026-11-20 고침 — 그 전 16.4 는 °/s 를 약 13 % 작게 냈다)",
-    "gravity": "LA_TyOff ±20 mg(Typ, 축마다), 가속도 감도 허용차는 표에 없음(자이로 G_So% ±1 % 만) → 데이터시트만으로 정할 수 없어 실험값. 실측 정상 셀 0.969 ~ 1.024 g(−31 ~ +24 mg, 11-10 23대 · 셀마다 고정값, 같은 셀 부팅 사이 차 0.0005 g 이하). 기준 ±50 mg = 정상 최대 31 mg 위 · 데이터시트 대표값 2.5배",
-    "noise": "가속도 RMS 잡음 1.8 mg(±2 g, normal/low-power, Typ) · 고성능 70 µg/√Hz — 비교만 한다. 판정 기록은 0x0F(0.1초 평균)라 데이터시트 값보다 작게 나온다",
-    "next": "불량 시료(IMU) 확보 뒤 검출 확인 · X 세트로 범위 확인",
-    "observed_20261119": "2026-11-19 Y 23대(IMU-STATIC_20261119_batchA_repeater · batchB_repeater, 배치-12, 신호원 GPS 중계기, 부팅 6번, 0x0E 를 0.1초로 평균 내어 함께 씀): 중력 0.9708 ~ 1.0230 g(−29 ~ +23 mg) · 자이로 영점 0.20 ~ 1.06 °/s(2026-11-20 단위 고친 뒤 다시 판정 — 옛 단위로는 0.17 ~ 0.92) · 정지 잡음 0.4 ~ 1.1 mg · 같은 셀 부팅 사이 중력 0.0015 g 이하 — 11-10(−31 ~ +24 mg)과 같은 범위라 ±50 mg 를 그대로 둔다"
+    "qc_program": "fitogether-org/quality-control qc.py 608 ~ 617행 — acc_y −= 2048 뒤 abs(acc_x) · abs(acc_y) · abs(acc_z) < acc_max 이고 abs(gyro_x) · abs(gyro_y) · abs(gyro_z) < gyro_max 이면 IMU 보정 통과. qc_config.json acc_max 100 · gyro_max 40",
+    "firmware": "셀 펌웨어 cell-y4 imu.c calculate_imu_offsets — QC 프로그램이 받는 값은 정지 Raw data 500개(10 ms 마다)의 평균",
+    "orientation": "셀이 놓이는 방향은 모두 같다 — y 축이 1 g(사용자 2026-11-30). 우리 독 기록도 y 축 중앙 약 2035칸",
+    "difference": "QC 프로그램은 0xF1 로 정지 5초 Raw data 평균 1번, 이 시험은 부팅 6번 × 5분 0.1초 값의 축마다 중앙값. 식과 칸 수는 같다",
+    "tilt": "독 칸이 수평에서 기울면 수평축(x · z)에 sin(기울기) × 2048칸이 더해진다 — 2.9° 면 약 105칸. 그래서 수평축 값은 센서 영점 오차와 칸 기울기를 가르지 못한다",
+    "next": "불량 시료(IMU) 확보 뒤 검출 확인 · 넘은 셀은 다른 칸에서 다시 재어 기울기와 가른다",
+    "observed_20261119": "2026-11-19 Y 23대(IMU-STATIC_20261119_batchA_repeater · batchB_repeater, 부팅 6번, 0x0E 를 0.1초로 평균 내어 함께 씀)를 0.3 으로 다시 판정(2026-11-30): 22대 합격 — 축마다 최대 가속도 9 ~ 62칸 · 자이로 3 ~ 13칸. 10698 불합격 — 독 1행 4칸 수평 z 축 −99 ~ −105칸, 부팅 6번 중 5번 100칸 이상(중력 크기 −22 mg 라 0.2 에서는 합격). 칸 기울기 2.9° 도 같은 105칸을 만들어 센서 영점 오차인지 기울기인지 미확인"
+   },
+   "previous": {
+    "0.2": {
+     "gyro_bias_max_dps": 2.0,
+     "gravity_dev_max_mg": 50.0,
+     "rule": "자이로스코프 영점 오차가 한 부팅이라도 gyro_bias_max_dps 를 넘거나, 중력 크기가 한 부팅이라도 1 g 에서 gravity_dev_max_mg 넘게 벗어나면 '불합격'. 정지 잡음은 살펴봄(기준 없음)",
+     "status": "버전 0.2(2026-11-19 사용자 결정): 자이로 2 °/s 확정, 중력 ±50 mg 실험값",
+     "basis": {
+      "datasheet": "LSM6DSOX DS12814 Rev 4 p.10 Mechanical characteristics (Fitstack 품목 SMT18-0063 Rev B 첨부 'lsm6dsox (1).pdf'). 모두 Typ 값 · 각주 1 'Typical specifications are not guaranteed'",
+      "gyro": "G_TyOff ±1 dps(Typ) → 기준 2 °/s = 대표값의 2배. 실측 정상 셀 0.20 ~ 1.06 °/s(11-19 23대, 단위 1 °/s = 14.29 LSB). 11-09 · 11-10 의 0.1 ~ 0.9 °/s 는 옛 단위(16.4) 값이라 약 1.15 배 하면 같은 눈금이다",
+      "gyro_unit": "셀 펌웨어 0.99.71 main_imu.c 516행 lsm6dsox_gy_full_scale_set(LSM6DSOX_2000dps) · Raw data 그대로 기록 → LSM6DSOX ±2000 dps 감도 70 mdps/LSB(DS12814 Rev 4 p.10) → 1 °/s = 14.29 LSB(판정 도구 raw_layer.DPS_LSB, 2026-11-20 고침 — 그 전 16.4 는 °/s 를 약 13 % 작게 냈다)",
+      "gravity": "LA_TyOff ±20 mg(Typ, 축마다), 가속도 감도 허용차는 표에 없음(자이로 G_So% ±1 % 만) → 데이터시트만으로 정할 수 없어 실험값. 실측 정상 셀 0.969 ~ 1.024 g(−31 ~ +24 mg, 11-10 23대 · 셀마다 고정값, 같은 셀 부팅 사이 차 0.0005 g 이하). 기준 ±50 mg = 정상 최대 31 mg 위 · 데이터시트 대표값 2.5배",
+      "noise": "가속도 RMS 잡음 1.8 mg(±2 g, normal/low-power, Typ) · 고성능 70 µg/√Hz — 비교만 한다. 판정 기록은 0x0F(0.1초 평균)라 데이터시트 값보다 작게 나온다",
+      "next": "불량 시료(IMU) 확보 뒤 검출 확인 · X 세트로 범위 확인",
+      "observed_20261119": "2026-11-19 Y 23대(IMU-STATIC_20261119_batchA_repeater · batchB_repeater, 배치-12, 신호원 GPS 중계기, 부팅 6번, 0x0E 를 0.1초로 평균 내어 함께 씀): 중력 0.9708 ~ 1.0230 g(−29 ~ +23 mg) · 자이로 영점 0.20 ~ 1.06 °/s(2026-11-20 단위 고친 뒤 다시 판정 — 옛 단위로는 0.17 ~ 0.92) · 정지 잡음 0.4 ~ 1.1 mg · 같은 셀 부팅 사이 중력 0.0015 g 이하 — 11-10(−31 ~ +24 mg)과 같은 범위라 ±50 mg 를 그대로 둔다"
+     },
+     "replaced": "2026-11-30 — 버전 0.3(축마다)으로 바꿈. 크기로 보는 식은 축 하나의 오차를 다른 축이 가려 QC 프로그램과 다른 결과가 난다(11-19 10698: 중력 크기 −22 mg 통과 · 수평 z 축 105칸)"
+    }
    }
   },
   "IMU-MOVE": {
