@@ -20,7 +20,7 @@ MB = 1048576
 
 @pytest.fixture
 def rig(monkeypatch):
-    """가짜 셀 — state['mb'] 의 셀이 실시간으로 들리고, state['stuck'] 셀은 측정으로 돌아오지 않는다."""
+    """가짜 셀 — state['mb'] 의 셀은 실시간 데이터가 들어오고, state['stuck'] 셀은 측정으로 돌아오지 않는다."""
     state = {"mb": {}, "stuck": set(), "asked": []}
 
     class FakeLive:
@@ -52,7 +52,7 @@ def test_no_expect_stops_before_asking_any_cell(rig):
 
 
 def test_fewer_cells_back_than_the_layout_stops(rig):
-    rig["mb"] = {s: 10.0 for s in (10679, 10680, 10681)}             # 배치 16대 중 3대만 들린다(나머지는 실시간 데이터가 끊김)
+    rig["mb"] = {s: 10.0 for s in (10679, 10680, 10681)}             # 배치 16대 중 3대만 실시간 데이터가 들어온다(나머지는 끊김)
     log = []
     with pytest.raises(SystemExit, match="3대 < 배치 16대"):
         Q.reboot(sorted(rig["mb"]), log.append, expect=16)
