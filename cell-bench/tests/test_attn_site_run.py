@@ -40,3 +40,27 @@ def test_rig_problem_stops_before_touching_anything(tmp_path, monkeypatch):
     assert A.main(["--ref", "10683,10684"]) == 8
     assert touched == []
     assert "드라이브 점검 실패" in (tmp_path / "run.log").read_text(encoding="utf-8")
+
+
+def test_silent_dock_cell_stops_before_reboot_and_labsat(tmp_path, monkeypatch):
+    """독 셀 하나가 실시간 데이터를 안 보내면(저장 가득 참 등) 기준 셀만으로 돌지 않고 재부팅 · LabSat 전에 멈춘다(2026-12-01 QA 반려 ①)."""
+    touched = []
+    lay = A.Q.layout_columns("Y")
+    silent = lay[0][3]
+    live = {str(x): {"age_s": 1.0} for r in (0, 2) for x in lay[r] if x != silent} | {str(x): {"age_s": 1.0} for x in (10683, 10684, 10686, 11620)}
+    monkeypatch.setattr(A.Q, "record_dir", lambda test, tag="": tmp_path)
+    monkeypatch.setattr(A, "rig_ok", lambda run_min, say: None)
+    monkeypatch.setattr(A.drive_lock, "take_round", lambda who: type("H", (), {"release": lambda self: touched.append("release")})())
+    monkeypatch.setattr(A.charge, "plug_set", lambda on, say: touched.append(("plug", on)))
+    monkeypatch.setattr(A.Q, "storage_ready", lambda layout, say: {"mb": {}})
+    monkeypatch.setattr(A.Q, "start_tap", lambda test, minutes, log: "tap")
+    monkeypatch.setattr(A.Q, "stop_tap", lambda tap: None)
+    monkeypatch.setattr(A.Q, "qc_now", lambda: {"cells": live})
+    monkeypatch.setattr(A.Q, "reboot", lambda *a, **k: touched.append("reboot"))
+    monkeypatch.setattr(A, "LabSat", lambda: touched.append("labsat"))
+    monkeypatch.setattr(A.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(A.time, "sleep", lambda s: None)
+    assert A.main(["--ref", "10683,10684,10686,11620"]) == 6
+    assert "reboot" not in touched and "labsat" not in touched
+    assert touched[-1] == "release" and ("plug", True) in touched
+    assert "full_cells_clear.py" in (tmp_path / "run.log").read_text(encoding="utf-8")

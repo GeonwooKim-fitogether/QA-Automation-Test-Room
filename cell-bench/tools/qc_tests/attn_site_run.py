@@ -8,7 +8,7 @@ QC 시험이 아니라 시험 장소 확인 측정이다(독 자리 · 감쇠를
 순서(모두 장비를 움직이기 전에 멈출 수 있다):
   1. 장비 확인 — 드라이브 점검(run_rail.drive_ok) · LabSat 응답 · 입회 표지가 걸리는 시간보다 오래 남았나
   2. 레일 라운드 잠금(drive_lock.take_round) → 독 플러그 끔 → 저장량 확인(qc_round.storage_ready: 120 MB 이상 받고 비움)
-  3. 실시간 셀 목록을 정하고(--ref 기준 셀이 다 있어야 한다) qc_round.reboot(목록, expect=목록 대수) — 세트 밖 셀까지 저장량 · 돌아온 대수 확인
+  3. 실시간 셀 목록을 정하고(--ref 기준 셀과 독 배치 셀(--rows, --skip 은 뺌)이 다 있어야 한다 — 없으면 가득 참을 안내하고 멈춤) qc_round.reboot(목록, expect=목록 대수) — 세트 밖 셀까지 저장량 · 돌아온 대수 확인
   4. 정지 장면 재생 · 감쇠 0 → 정한 셀이 모두 위치를 잡을 때까지(6분, 90초에 못 잡은 셀만 다시 깨움)
   5. Red팀 통과 표지(<기록 폴더>/RED_PASS)를 기다린다(--no-red-gate 로 끔) — 2026-11-30 사용자: 장비 실행 전 Red팀 관문
   6. 자리마다 run_rail.goto_retry(통신 오류만 다시 띄움) → 감쇠 단계마다 기다림 + 측정, 처음 자리에서 평평하면(포화) 멈춤
@@ -71,6 +71,12 @@ def flat(windows: list[dict], pos: int, lo: int, hi: int, flat_db: float) -> tup
     return gap < flat_db, round(gap, 1)
 
 
+def dock_cells(columns: list[list[int]], rows: list[int], skip: set[int]) -> list[int]:
+    """독 배치의 rows 번째 줄(1부터)에 꽂은 셀 — 빼라고 한 셀(skip)과 셀 번호 없는 셀은 뺀다."""
+    return [x for r in rows if 1 <= r <= len(columns) for x in columns[r - 1]
+            if x and x not in skip and int(x) not in Q.cell_models.NO_SERIAL]
+
+
 def live_ids(max_age: float = 10) -> list[int]:
     return sorted(int(k) for k, x in (Q.qc_now().get("cells") or {}).items()
                   if isinstance(x, dict) and x.get("age_s") is not None and x["age_s"] < max_age)
@@ -121,7 +127,9 @@ def main(argv=None) -> int:
     ap.add_argument("--wait", type=float, default=20, help="감쇠 바꾼 뒤 기다림(초)")
     ap.add_argument("--hold", type=float, default=120, help="측정(초)")
     ap.add_argument("--park", type=int, help="끝나고 세워 둘 자리(mm)")
-    ap.add_argument("--layout", default="Y", help="저장량 확인 세트 · 실시간 화면 배치")
+    ap.add_argument("--layout", default="Y", help="저장량 확인 세트 · 실시간 화면 배치 · 독 셀을 읽는 배치")
+    ap.add_argument("--rows", default="1,3", help="독 셀을 꽂은 행(배치 파일 columns 의 몇 번째 줄) — 이 셀이 다 들어와야 시작")
+    ap.add_argument("--skip", default="", help="독 배치에 있어도 기다리지 않을 셀(쉼표) — 시료 등, 실행 기록에 남긴다")
     ap.add_argument("--tag", default="")
     ap.add_argument("--no-red-gate", dest="red_gate", action="store_false")
     a = ap.parse_args(argv)
@@ -130,6 +138,9 @@ def main(argv=None) -> int:
     attn = [int(x) for x in a.attn.split(",") if x.strip()]
     check = [int(x) for x in a.check_attn.split(",") if x.strip()]
     steps = plan(positions, attn, check)
+    rows = [int(x) for x in a.rows.split(",") if x.strip()]
+    skip = {int(x) for x in a.skip.split(",") if x.strip()}
+    dock = dock_cells(Q.layout_columns(a.layout), rows, skip)
     run_min = (len(positions) * (a.settle + 60) + sum(len(s) for _, s in steps) * (a.wait + a.hold) + 900) / 60
     out = Q.record_dir(TEST, a.tag)
     log = out / "run.log"
@@ -140,7 +151,7 @@ def main(argv=None) -> int:
         with open(log, "a", encoding="utf-8") as f:
             f.write(line + "\n")
 
-    summary: dict = {"test": TEST, "plan": steps, "refs": refs, "flat_db": a.flat_db, "run_min": round(run_min), "scene": SCENE,
+    summary: dict = {"test": TEST, "plan": steps, "refs": refs, "dock": dock, "rows": rows, "skip": sorted(skip), "flat_db": a.flat_db, "run_min": round(run_min), "scene": SCENE,
                      "from_min": FROM_MIN, "red_gate": a.red_gate}
     windows: list[dict] = []
     samples: list[dict] = []
@@ -171,6 +182,12 @@ def main(argv=None) -> int:
         if (gone := [s for s in refs if s not in expect]):
             say(f"기준 셀 {gone} 의 실시간 데이터가 없다 — 장비를 움직이기 전에 멈춘다")
             return 5
+        # 독 셀이 다 들어오는지(2026-12-01 QA 반려: 실시간 목록으로만 세면 가득 차 끊긴 독 셀이 빠진 채 기준 셀만으로 돈다)
+        if (miss := [s for s in dock if s not in expect]):
+            summary["dock_missing"] = miss
+            say(f"독 셀 {miss} 의 실시간 데이터가 없다 — 장비를 움직이기 전에 멈춘다. 꺼졌거나 독 밖이거나 저장이 가득 찼다. "
+                "가득 참이면 tools/qc_tests/full_cells_clear.py <주소> --targets <셀> 로 받고 비운 뒤 다시 띄운다")
+            return 6
         Q.reboot(expect, say, expect=len(expect))          # 세트 밖 셀까지 저장량 · 돌아온 대수 확인 — 모자라면 여기서 멈춘다
         tap = Q.start_tap("GNSS-STATIC", run_min + 15, out / "tap.log")
         time.sleep(8)

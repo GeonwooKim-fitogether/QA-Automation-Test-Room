@@ -200,12 +200,18 @@ def goto_once(mm: int, note: str, approved_by: str, log: Path) -> tuple[int, str
     GOTO_APPROVAL.write_text(json.dumps({"approved_by": approved_by, "approved_at": time.strftime("%Y-%m-%dT%H:%M:%S+09:00"),
                                          "to_from_left_mm": mm, "vmax_mm_s": 100, "amax_mm_s2": 500, "note": note},
                                         ensure_ascii=False, indent=1), encoding="utf-8")
-    MOTOR_RUNNING.write_text(f"goto {mm} mm · {time.strftime('%H:%M:%S')} · {note}\n", encoding="utf-8")
+    mark = f"goto {mm} mm · {time.strftime('%H:%M:%S')} · {note}\n"
+    MOTOR_RUNNING.write_text(mark, encoding="utf-8")
     try:
         p = subprocess.run([PY, "-X", "utf8", str(ROOT / "run_motion.py"), "goto"], cwd=REPO,
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
     finally:
-        MOTOR_RUNNING.unlink(missing_ok=True)
+        GOTO_APPROVAL.unlink(missing_ok=True)              # 승인은 이 이동 한 번만 — 남겨 두면 다음 goto 가 같은 승인으로 돈다(QA 12-01)
+        try:
+            if MOTOR_RUNNING.read_text(encoding="utf-8") == mark:     # 내가 둔 표지만 지운다
+                MOTOR_RUNNING.unlink()
+        except OSError:
+            pass
     txt = (p.stdout or "") + (p.stderr or "")
     log.write_text(txt, encoding="utf-8")
     why = next((l.split("끝난 이유: ")[-1] for l in txt.splitlines() if "끝난 이유" in l),
