@@ -285,7 +285,7 @@ def test_gnss_static_records_scene_pinned_window_and_holds_loop_lock(tmp_path, m
     monkeypatch.setattr(Q, "unlocked", lambda: sorted(stuck))
     monkeypatch.setattr(Q, "locked", lambda: sorted({x for col in lay for x in col} - stuck))
 
-    def reboot(serials, say):
+    def reboot(serials, say, **kw):
         calls.append(("reboot", sorted(serials), clock["t"]))
         if len([c for c in calls if isinstance(c, tuple) and c[0] == "reboot"]) > 1:
             stuck.difference_update(serials)

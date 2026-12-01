@@ -178,7 +178,7 @@ def test_hello_model_is_checked_against_the_registry_on_the_same_status_query(ce
     set_up, seen = cells
     set_up({10680: 12.0, 10681: 12.0})
     hello = {10680: {"serial": 10680, "model": "CLBY-4B", "fw": "0.99"}, 10681: {"serial": 10681, "model": "CLBY-2A", "fw": "0.99"}}
-    monkeypatch.setattr(Q, "reboot", lambda serials, say: {s: CellResult(s, "ip", size=12 * MB, hello=hello[s]) for s in serials})
+    monkeypatch.setattr(Q, "reboot", lambda serials, say, **kw: {s: CellResult(s, "ip", size=12 * MB, hello=hello[s]) for s in serials})
     doc = Q.storage_ready("Y", say_to(seen))
     assert doc["model_mismatch"] == {"10681": "인사말 기종 CLBY-2A ≠ 등록부 CLBY-4B"} and doc["hello"]["10680"]["model"] == "CLBY-4B"
     assert any("등록부와 다른 셀" in m and "10681" in m for m in seen["log"])
