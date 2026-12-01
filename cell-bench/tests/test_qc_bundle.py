@@ -436,7 +436,7 @@ def test_lock_dock_counts_a_dock_cell_missing_from_the_live_file_as_not_locked(m
 
 def test_gnss_static_stops_before_labsat_when_a_dock_cell_is_silent(tmp_path, monkeypatch):
     """독 배치 셀 하나가 실시간 데이터를 안 보내면(저장 가득 참 등) LabSat 을 틀기 전에 멈추고 플러그를 다시 켠다(2026-12-01 QA 반려 ②).
-    들리는 셀에 기준 셀 R1 ~ R4 가 섞여 있어 대수(min_cells)는 넘어도 멈춰야 한다."""
+    실시간 데이터가 들어오는 셀에 기준 셀 R1 ~ R4 가 섞여 있어 대수(min_cells)는 넘어도 멈춰야 한다."""
     calls, clock = [], {"t": 1000.0}
     monkeypatch.setattr(Q, "DATA", tmp_path / "data")
     monkeypatch.setattr(gnss_static_run.time, "time", lambda: clock["t"])

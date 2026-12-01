@@ -225,7 +225,7 @@ def main(argv=None) -> int:
         save()
         if len(heard) < a.min_cells:
             raise SystemExit(f"들리는 셀이 {len(heard)}대뿐(필요 {a.min_cells})")
-        # 독 배치 셀이 다 들어오는지 — LabSat 을 틀기 전에(2026-12-01 QA 반려: 들리는 셀에 기준 셀 R1 ~ R4 가 섞여 독 셀 2대가 끊겨도
+        # 독 배치 셀이 다 들어오는지 — LabSat 을 틀기 전에(2026-12-01 QA 반려: 실시간 데이터가 들어오는 셀에 기준 셀 R1 ~ R4 가 섞여 독 셀 2대가 끊겨도
         # min_cells 를 넘겼다). 저장이 가득 찬 셀은 실시간 데이터가 끊겨 heard 에 없다. 판정 불가 셀은 기다리지 않으므로 묻지 않는다
         if (miss := dock_missing(dock, heard, unj)):
             s["dock_missing"] = miss
