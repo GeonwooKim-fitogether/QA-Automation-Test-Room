@@ -11,6 +11,8 @@
 
 Raw data — 회차 밖에도 live_tap 과 같은 형식으로 data/live_raw/<시각>_keep.bin 에 남긴다(회차 밖 RF 탐색을 나중에 다시 계산할 수 있게,
 실험 세션 12-03). 한 시간마다 새 파일, --keep-hours(기본 24시간)보다 오래된 '_keep' 파일만 지운다 — 실행기 파일은 건드리지 않는다.
+남은 공간이 MIN_FREE_GB(20, tools/archive_raw.py ensure_space 의 최소와 같음)보다 적으면 오래된 '_keep' 파일부터 더 지운다.
+24시간 안의 _keep 파일은 archive_raw.py(50 GB 아래면 오래된 날부터 구글 드라이브로)의 대상이기도 하다.
 하루 약 3.6 GB(셀 16대 기준 12-02 실측 분당 약 2.5 MB).
 쓰지 않는 것 — 충전 유지가 읽는 잔량 파일(회차 밖 충전 동작을 바꾸지 않으려고). 장비(플러그 · LabSat · 드라이브)에 명령을 보내지 않는다.
 
@@ -35,6 +37,7 @@ from motionbench.live_tap import DATA as RAW, LiveTap  # noqa: E402
 WATCH = "watch"          # 회차 밖 실시간 보기 — 결과판이 '회차 밖'으로 그린다
 SUFFIX = "_keep"         # 이 기록기가 쓴 Raw data 파일 이름 꼬리 — 지울 때 이것만 지운다
 ROTATE_S = 3600.0
+MIN_FREE_GB = 20.0       # tools/archive_raw.py ensure_space(min_gb=20) 과 같은 바닥
 
 
 def log(msg: str) -> None:
@@ -84,13 +87,17 @@ class Keeper:
         self._prune()
         return self.raw / f"{time.strftime('%Y%m%d-%H%M%S')}{SUFFIX}.bin"
 
-    def _prune(self, now: float | None = None) -> list[Path]:
-        """keep_hours 보다 오래된 이 기록기의 파일('_keep.bin')만 지운다. 지운 목록을 돌려준다."""
+    def _prune(self, now: float | None = None, free_gb=None) -> list[Path]:
+        """keep_hours 보다 오래된 이 기록기의 파일('_keep.bin')만 지운다. 남은 공간이 MIN_FREE_GB 아래면 오래된 _keep 부터 더.
+        지운 목록을 돌려준다."""
+        import shutil
         now = time.time() if now is None else now
+        free_gb = free_gb or (lambda: shutil.disk_usage(self.raw).free / 1024 ** 3)
         gone = []
-        for f in self.raw.glob(f"*{SUFFIX}.bin"):
+        files = sorted(self.raw.glob(f"*{SUFFIX}.bin"))
+        for f in files:
             try:
-                if now - f.stat().st_mtime > self.keep_hours * 3600:
+                if now - f.stat().st_mtime > self.keep_hours * 3600 or free_gb() < MIN_FREE_GB:
                     f.unlink()
                     gone.append(f)
             except OSError:

@@ -125,3 +125,16 @@ def test_qc_live_carries_stray_cell_values():
     assert fr["stray_cells"] == [10781]
     assert fr["cells"]["10781"]["cn0"] == 25 and fr["cells"]["10781"]["sats"] == 3 and fr["cells"]["10781"]["dock"] is None
     assert len([s for s in fr["cells"] if s != "10781"]) == 24        # 배치표 셀은 그대로 24대
+
+
+def test_keeper_frees_space_from_oldest_keep_files(tmp_path):
+    raw = tmp_path / "live_raw"
+    raw.mkdir()
+    fs = [raw / f"2026120{d}-000000_keep.bin" for d in (1, 2, 3)] + [raw / "20261201-000000.bin"]
+    for f in fs:
+        f.write_bytes(b"x")
+    k = K.Keeper("Y", 5.0, lock=tmp_path / "l", qc_file=tmp_path / "q.json", raw=raw, keep_hours=24)
+    free = iter([10.0, 15.0, 25.0])                                  # 20 GB 아래 두 번 → 오래된 _keep 두 개
+    gone = k._prune(free_gb=lambda: next(free, 25.0))
+    assert [g.name for g in gone] == ["20261201-000000_keep.bin", "20261202-000000_keep.bin"]
+    assert fs[2].exists() and fs[3].exists()                         # 가장 새 _keep · 실행기 파일은 남음
