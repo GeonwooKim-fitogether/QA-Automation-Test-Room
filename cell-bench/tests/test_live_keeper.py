@@ -1,0 +1,111 @@
+"""늘 켜진 기록기(tools/live_keeper.py) · live_tap 포트 다시 시도 · qc_live 배치 밖 셀 — 장비 없이 본다."""
+import json
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import live_keeper as K  # noqa: E402
+from cellbench import proc  # noqa: E402
+from cellbench.cells import PortBusy  # noqa: E402
+from motionbench import live_tap, qc_live  # noqa: E402
+from test_cell_live_view import pkt  # noqa: E402
+
+
+class FakeTap:
+    """LiveTap 대신 — 포트를 쥐지 않고, qc 에 패킷만 먹인다."""
+    def __init__(self, qc):
+        self.qc, self.done, self.started, self.stopped = qc, threading.Event(), False, False
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+        self.done.set()
+
+
+def test_lock_held_reads_without_taking_the_lock(tmp_path):
+    """다른 프로세스가 쥔 동안만 True — 보는 쪽은 잠금을 쥐지 않으므로 쥔 쪽이 끝나면 바로 다시 잡힌다."""
+    lk = tmp_path / "qc_loop.lock"
+    assert K.lock_held(lk) is False                                   # 파일 없음
+    child = subprocess.Popen([sys.executable, "-X", "utf8", "-c",
+                              f"import sys,time;sys.path.insert(0,r'{ROOT}');from cellbench import proc;from pathlib import Path;"
+                              f"l=proc.acquire_lock(Path(r'{lk}'));print('ok',flush=True);sys.stdin.readline()"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+    try:
+        assert child.stdout.readline().strip() == "ok"
+        assert K.lock_held(lk) is True
+    finally:
+        child.communicate("\n", timeout=10)
+    assert K.lock_held(lk) is False
+    assert proc.acquire_lock(lk) is not None                          # 보기만 했으니 잡을 수 있다
+
+
+def test_keeper_yields_on_lock_and_takes_back(tmp_path, monkeypatch):
+    lk, qf = tmp_path / "qc_loop.lock", tmp_path / "qc_now.json"
+    taps = []
+    k = K.Keeper("Y", 5.0, lock=lk, qc_file=qf, make_tap=lambda qc: taps.append(FakeTap(qc)) or taps[-1])
+    assert k.step(1000.0) == "hold" and taps[0].started
+    taps[0].qc.feed(pkt(10781, 25, 3), 1001.0)                         # 배치표 밖 셀
+    taps[0].qc.feed(pkt(10677, 38, 13), 1001.0)
+    assert k.step(1002.5) == "hold"
+    fr = json.loads(qf.read_text(encoding="utf-8"))
+    assert fr["step"]["key"] == "watch" and fr["watch"] is True and fr["test"] is None
+    assert fr["cells"]["10781"]["cn0"] == 25 and fr["cells"]["10781"]["dock"] is None and fr["cells"]["10677"]["cn0"] == 38
+    assert "layout_source" not in fr["conditions"]                    # 자리를 주장하지 않는다(--claim-layout 없음)
+    monkeypatch.setattr(K, "lock_held", lambda p: True)               # 회차 시작
+    assert k.step(1003.0) == "yield" and taps[0].stopped and k.tap is None
+    monkeypatch.setattr(K, "lock_held", lambda p: False)              # 회차 끝
+    assert k.step(1004.0) == "hold" and len(taps) == 2 and taps[1].started
+
+
+def test_keeper_retries_when_someone_else_holds_the_port(tmp_path):
+    calls = {"n": 0}
+
+    def busy(qc):
+        calls["n"] += 1
+        raise PortBusy("UDP 60222 를 이미 다른 프로그램이 쓰고 있다")
+    k = K.Keeper("Y", 5.0, lock=tmp_path / "l", qc_file=tmp_path / "q.json", make_tap=busy)
+    assert k.step(100.0) == "busy" and k.step(103.0) == "busy" and calls["n"] == 1   # 5초마다만 다시
+    assert k.step(105.1) == "busy" and calls["n"] == 2
+    assert not (tmp_path / "q.json").exists()                          # 쥐지 못했으면 qc_now 를 쓰지 않는다
+
+
+def test_claim_layout_marks_last_run_source():
+    qc = qc_live.QcLive(qc_live.layout("Y"), 0.0)
+    fr = K.watch_frame(qc, 1.0, "Y")
+    assert fr["conditions"]["layout_source"] == {"from": "last_run", "name": "Y", "at": None}
+
+
+def test_open_tap_waits_for_the_port_then_gives_up():
+    t = {"now": 0.0}
+    seq = iter([PortBusy("1"), PortBusy("2"), "tap"])
+
+    def make():
+        x = next(seq)
+        if isinstance(x, Exception):
+            raise x
+        return x
+    sl = lambda s: t.__setitem__("now", t["now"] + s)               # noqa: E731
+    assert live_tap.open_tap(make, 15, 0.5, sleep=sl, clock=lambda: t["now"]) == "tap"
+    t["now"] = 0.0
+
+    def never():
+        raise PortBusy("늘 바쁨")
+    with pytest.raises(PortBusy):
+        live_tap.open_tap(never, 2, 0.5, sleep=sl, clock=lambda: t["now"])
+    assert t["now"] >= 2
+
+
+def test_qc_live_carries_stray_cell_values():
+    qc = qc_live.QcLive(qc_live.layout("Y"), 0.0)
+    qc.feed(pkt(10781, 25, 3), 1.0)
+    fr = qc.frame(2.0)
+    assert fr["stray_cells"] == [10781]
+    assert fr["cells"]["10781"]["cn0"] == 25 and fr["cells"]["10781"]["sats"] == 3 and fr["cells"]["10781"]["dock"] is None
+    assert len([s for s in fr["cells"] if s != "10781"]) == 24        # 배치표 셀은 그대로 24대
