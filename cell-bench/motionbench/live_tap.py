@@ -36,8 +36,8 @@ class LiveTap(LiveListener):
     끝을 기다릴 때는 join() · is_alive() 대신 done 을 본다 — 부모의 self._stop(Event)이 Thread._stop() 을 가려서,
     Python 3.11 에서는 끝난 이 스레드에 join() · is_alive() 를 부르면 TypeError 가 난다. 파일은 이 스레드가 끝나며 닫는다."""
 
-    def __init__(self, cfg: Config, path: Path, qc: qc_live.QcLive | None = None):
-        super().__init__(cfg)
+    def __init__(self, cfg: Config, path: Path, qc: qc_live.QcLive | None = None, bind_wait: float | None = None):
+        super().__init__(cfg) if bind_wait is None else super().__init__(cfg, bind_wait)
         self.qc = qc                                # 있으면 실시간 화면용 요약(qc_now.json)의 재료를 모은다
         self.out = open(path, "ab", buffering=0)    # 버퍼 없이 — 프로그램이 죽어도 받은 데까지는 남는다
         self.n = 0
@@ -56,21 +56,6 @@ class LiveTap(LiveListener):
         if self.qc:
             self.qc.feed(d, now)
         super()._handle(d, ip, now)
-
-
-PORT_WAIT_S = 15.0     # 늘 켜진 기록기(tools/live_keeper.py)가 수집 잠금을 보고 포트를 놓는 데 1초 안팎 — 넉넉히 기다린다
-
-
-def open_tap(make, wait_s: float = PORT_WAIT_S, every: float = 0.5, sleep=time.sleep, clock=time.monotonic):
-    """make() 가 PortBusy 면 wait_s 까지 every 초마다 다시 시도한다. 그래도 바쁘면 마지막 PortBusy 를 그대로 낸다."""
-    end = clock() + wait_s
-    while True:
-        try:
-            return make()
-        except PortBusy:
-            if clock() >= end:
-                raise
-            sleep(every)
 
 
 def read_raw(path) -> list[tuple[float, bytes]]:
@@ -112,7 +97,7 @@ def main() -> int:
         ref = qc_live.rail_ref() if args.qc_now else (None, None)
         if mtap:
             mtap.start()
-        tap = open_tap(lambda: LiveTap(Config(), path, qc))
+        tap = LiveTap(Config(), path, qc)
     except PortBusy as e:
         proc.console(str(e))
         return 1

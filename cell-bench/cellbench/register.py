@@ -304,7 +304,7 @@ class RealDevices:
     def listen(self, cfg: Config, seconds: float) -> dict[int, dict]:
         """셀 라이브(UDP 60222)를 seconds 동안 듣고 {시리얼: {ip, battery, rssi, age}}. 다른 프로그램이 포트를 쓰면 PortBusy."""
         from .cells import LiveListener
-        lst = LiveListener(cfg)
+        lst = LiveListener(cfg, bind_wait=0)            # 화면 요청이라 기다리지 않고 바로 '포트 사용 중'을 알린다
         lst.start()
         try:
             time.sleep(seconds)

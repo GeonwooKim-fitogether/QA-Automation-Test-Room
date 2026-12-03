@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import live_keeper as K  # noqa: E402
 from cellbench import proc  # noqa: E402
 from cellbench.cells import PortBusy  # noqa: E402
-from motionbench import live_tap, qc_live  # noqa: E402
+from motionbench import qc_live  # noqa: E402
 from test_cell_live_view import pkt  # noqa: E402
 
 
@@ -82,24 +82,40 @@ def test_claim_layout_marks_last_run_source():
     assert fr["conditions"]["layout_source"] == {"from": "last_run", "name": "Y", "at": None}
 
 
-def test_open_tap_waits_for_the_port_then_gives_up():
-    t = {"now": 0.0}
-    seq = iter([PortBusy("1"), PortBusy("2"), "tap"])
-
-    def make():
-        x = next(seq)
-        if isinstance(x, Exception):
-            raise x
-        return x
-    sl = lambda s: t.__setitem__("now", t["now"] + s)               # noqa: E731
-    assert live_tap.open_tap(make, 15, 0.5, sleep=sl, clock=lambda: t["now"]) == "tap"
-    t["now"] = 0.0
-
-    def never():
-        raise PortBusy("늘 바쁨")
+def test_bind_waits_for_the_port_then_gives_up():
+    """실행기 쪽 공용 함수(cellbench.cells.bind_live_udp) — 늘 켜진 기록기가 포트를 놓을 때까지 기다린다."""
+    import socket
+    from cellbench.cells import bind_live_udp
+    hold = bind_live_udp(0)                                          # 빈 포트 하나를 독점으로 쥔다(늘 켜진 기록기 역할)
+    port = hold.getsockname()[1]
+    threading.Timer(0.4, hold.close).start()                         # 0.4초 뒤 놓는다
+    s = bind_live_udp(port, wait=5, every=0.1)
+    assert s.getsockname()[1] == port
+    with pytest.raises(PortBusy):                                    # 아무도 놓지 않으면 wait 뒤 PortBusy
+        bind_live_udp(port, wait=0.3, every=0.1)
+    s.close()
     with pytest.raises(PortBusy):
-        live_tap.open_tap(never, 2, 0.5, sleep=sl, clock=lambda: t["now"])
-    assert t["now"] >= 2
+        x = bind_live_udp(port)
+        try:
+            bind_live_udp(port)                                      # 기다림 0(기본) — 바로 PortBusy(등록 화면 · 기록기)
+        finally:
+            x.close()
+    assert isinstance(socket.socket, type)
+
+
+def test_keeper_keeps_raw_and_prunes_only_its_own_files(tmp_path):
+    raw = tmp_path / "live_raw"
+    raw.mkdir()
+    old_k, old_run, new_k = raw / "20261201-000000_keep.bin", raw / "20261201-000000.bin", raw / "20261203-000000_keep.bin"
+    for f in (old_k, old_run, new_k):
+        f.write_bytes(b"x")
+    import os
+    for f in (old_k, old_run):
+        os.utime(f, (1, 1))                                          # 아주 오래된 파일
+    k = K.Keeper("Y", 5.0, lock=tmp_path / "l", qc_file=tmp_path / "q.json", raw=raw, keep_hours=24)
+    p = k._raw_path()
+    assert p.parent == raw and p.name.endswith("_keep.bin")
+    assert not old_k.exists() and old_run.exists() and new_k.exists()   # 실행기 파일은 지우지 않는다
 
 
 def test_qc_live_carries_stray_cell_values():

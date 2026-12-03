@@ -9,15 +9,16 @@
 - 잠금이 걸리면 1초 안에 포트를 놓고 qc_now 쓰기를 멈춘다(실행기의 live_tap 이 이어 쓴다). 풀리면 다시 쥔다.
 - 잠금 없이 포트를 쥔 다른 프로그램(손으로 띄운 live_tap 등)이 있으면 5초마다 다시 시도만 한다.
 
-쓰지 않는 것 — Raw data(live_raw/*.bin)는 남기지 않는다(하루 수 GB, C 드라이브가 모자람). 충전 유지가 읽는 잔량 파일도 쓰지 않는다
-(회차 밖 충전 동작을 바꾸지 않으려고). 장비(플러그 · LabSat · 드라이브)에 명령을 보내지 않는다.
+Raw data — 회차 밖에도 live_tap 과 같은 형식으로 data/live_raw/<시각>_keep.bin 에 남긴다(회차 밖 RF 탐색을 나중에 다시 계산할 수 있게,
+실험 세션 12-03). 한 시간마다 새 파일, --keep-hours(기본 24시간)보다 오래된 '_keep' 파일만 지운다 — 실행기 파일은 건드리지 않는다.
+하루 약 3.6 GB(셀 16대 기준 12-02 실측 분당 약 2.5 MB).
+쓰지 않는 것 — 충전 유지가 읽는 잔량 파일(회차 밖 충전 동작을 바꾸지 않으려고). 장비(플러그 · LabSat · 드라이브)에 명령을 보내지 않는다.
 
 쓰기(장비 venv, cell-bench 폴더에서):  python -X utf8 tools/live_keeper.py [--layout Y] [--every 5]
 """
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 import time
 from pathlib import Path
@@ -29,9 +30,11 @@ from cellbench.cells import PortBusy  # noqa: E402
 from cellbench.config import Config  # noqa: E402
 from cellbench.control import write_json_atomic  # noqa: E402
 from motionbench import charge, qc_live  # noqa: E402
-from motionbench.live_tap import LiveTap  # noqa: E402
+from motionbench.live_tap import DATA as RAW, LiveTap  # noqa: E402
 
 WATCH = "watch"          # 회차 밖 실시간 보기 — 결과판이 '회차 밖'으로 그린다
+SUFFIX = "_keep"         # 이 기록기가 쓴 Raw data 파일 이름 꼬리 — 지울 때 이것만 지운다
+ROTATE_S = 3600.0
 
 
 def log(msg: str) -> None:
@@ -63,15 +66,38 @@ def watch_frame(qc: qc_live.QcLive, now: float, layout_claim: str | None = None)
 
 class Keeper:
     def __init__(self, layout: str, every: float, lock: Path = charge.LOOP_LOCK, qc_file: Path = qc_live.QC_FILE,
-                 make_tap=None, claim: bool = False) -> None:
+                 make_tap=None, claim: bool = False, raw: Path = RAW, keep_hours: float = 24.0) -> None:
         self.layout, self.every, self.lock, self.qc_file = layout, every, lock, qc_file
-        self.make_tap = make_tap or (lambda qc: LiveTap(Config(), Path(os.devnull), qc))
+        self.raw, self.keep_hours = raw, keep_hours
+        # bind_wait=0 — 이 기록기는 포트를 기다리지 않는다(기다리는 동안 수집 잠금을 못 보면 실행기를 막는다)
+        self.make_tap = make_tap or (lambda qc: LiveTap(Config(), self._raw_path(), qc, bind_wait=0))
+        self.rotate_at = 0.0
         self.tap = None
         self.qc = None
         self.next_try = 0.0
         self.next_write = 0.0
         self.busy_said = False
         self.claim = claim
+
+    def _raw_path(self) -> Path:
+        self.raw.mkdir(parents=True, exist_ok=True)
+        self._prune()
+        return self.raw / f"{time.strftime('%Y%m%d-%H%M%S')}{SUFFIX}.bin"
+
+    def _prune(self, now: float | None = None) -> list[Path]:
+        """keep_hours 보다 오래된 이 기록기의 파일('_keep.bin')만 지운다. 지운 목록을 돌려준다."""
+        now = time.time() if now is None else now
+        gone = []
+        for f in self.raw.glob(f"*{SUFFIX}.bin"):
+            try:
+                if now - f.stat().st_mtime > self.keep_hours * 3600:
+                    f.unlink()
+                    gone.append(f)
+            except OSError:
+                pass
+        if gone:
+            log(f"오래된 Raw data {len(gone)}개를 지움(_keep 파일만, {self.keep_hours:g}시간 넘음)")
+        return gone
 
     def _release(self, why: str) -> None:
         if self.tap is not None:
@@ -87,6 +113,8 @@ class Keeper:
             self._release("수집 실행기 잠금이 걸림(회차 시작)")
             self.next_try = 0.0
             return "yield"
+        if self.tap is not None and now >= self.rotate_at:
+            self._release("한 시간 — 새 Raw data 파일로")
         if self.tap is not None and self.tap.done.is_set():
             self.tap = None
             log("수신이 멈춤 — 다시 쥔다")
@@ -105,6 +133,7 @@ class Keeper:
                 return "busy"
             self.tap.start()
             self.busy_said = False
+            self.rotate_at = now + ROTATE_S
             self.next_write = now + 2                  # 셀이 몇 개 들어온 뒤 첫 장
             log("포트를 쥠 — 회차 밖 실시간 보기 시작")
         if now >= self.next_write:
@@ -130,10 +159,11 @@ def main() -> int:
     ap.add_argument("--layout", default="Y", help="배치 이름(motionbench/dock_layout.json) — 셀 자리 표시에 쓴다")
     ap.add_argument("--claim-layout", action="store_true",
                     help="지금 독 배치가 --layout 과 같다고 화면에 알린다(칸 자리 그림을 그린다). 모르면 쓰지 않는다 — 화면은 번호 순 카드")
+    ap.add_argument("--keep-hours", type=float, default=24.0, help="이 기록기의 Raw data(_keep.bin)를 남기는 시간(기본 24)")
     ap.add_argument("--every", type=float, default=5.0, help="qc_now 쓰는 간격 초(기본 5 — 클라우드 쓰기 간격)")
     a = ap.parse_args()
     proc.safe_stdio()
-    k = Keeper(a.layout, a.every, claim=a.claim_layout)
+    k = Keeper(a.layout, a.every, claim=a.claim_layout, keep_hours=a.keep_hours)
     log(f"늘 켜진 기록기 시작 · 잠금 {k.lock} · qc_now {k.qc_file} · {a.every:g}초마다")
     try:
         while True:
