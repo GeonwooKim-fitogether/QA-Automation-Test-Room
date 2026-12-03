@@ -7,7 +7,9 @@
       "members": [
         ".claude/rules/db-write-permission.md",
         ".claude/hooks/sql-write-guard.py",
-        ".claude/hooks/sql-write-guard.test.py"
+        ".claude/hooks/sql-write-guard.test.py",
+        ".claude/hooks/dev-verify-reminder.py",
+        ".claude/hooks/dev-verify-reminder.test.py"
       ]
     },
     {
@@ -127,6 +129,16 @@
         ".claude/rules/report-format.md",
         ".claude/rules/reference/report-format-history.md"
       ]
+    },
+    {
+      "name": "adversarial-gates",
+      "reason": "관문 규칙과 공격자·심판·수동 호출은 한 몸 — 규칙만 있으면 공격할 담당이 없고, 담당만 있으면 통과 기준이 없다",
+      "members": [
+        ".claude/rules/adversarial-gates.md",
+        ".claude/agents/red-team.md",
+        ".claude/agents/plan-arbiter.md",
+        ".claude/commands/red-team.md"
+      ]
     }
   ],
   "references": [
@@ -233,6 +245,26 @@
       "to": "templates/report-formats/terms.example.json",
       "optional": true,
       "$comment": "templates/ 는 동기화되지 않아 아래 저장소에서는 없는 것이 정상"
+    },
+    {
+      "from": ".claude/rules/adversarial-gates.md",
+      "to": "docs/adversarial-verification.md",
+      "optional": true
+    },
+    {
+      "from": ".claude/rules/adversarial-gates.md",
+      "to": ".claude/rules/autonomy-tiers.md",
+      "optional": false
+    },
+    {
+      "from": ".claude/rules/autonomy-tiers.md",
+      "to": ".claude/rules/escalation-criteria.md",
+      "optional": false
+    },
+    {
+      "from": ".claude/rules/escalation-criteria.md",
+      "to": ".claude/rules/autonomy-tiers.md",
+      "optional": false
     }
   ]
 }
