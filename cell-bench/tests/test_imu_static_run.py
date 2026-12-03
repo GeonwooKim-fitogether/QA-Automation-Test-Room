@@ -46,7 +46,7 @@ def rig(tmp_path, monkeypatch):
                              "sats": 0 if x in state["unfixed"] else 13}
         return {"cells": cells}
 
-    def reboot(serials, say):
+    def reboot(serials, say, **kw):
         state["reboots"].append(list(serials))
         if state["fix_on_reboot"]:
             state["unfixed"] -= set(serials)
@@ -86,8 +86,8 @@ def test_waits_for_unfixed_dock_cell_and_reboots_only_it(rig, monkeypatch):
     seen = []
     real = Q.reboot
 
-    def reboot(serials, say):
-        res = real(serials, say)
+    def reboot(serials, say, **kw):
+        res = real(serials, say, **kw)
         if len(state["reboots"]) == 1:                               # 부팅 1 의 전체 재부팅 뒤 10694 만 위치를 못 잡는다
             state["unfixed"].add(10694)
         seen.append(list(serials))
@@ -130,8 +130,8 @@ def test_offdock_sample_does_not_lower_the_need(rig, monkeypatch):
     state["fix_on_reboot"] = False
     real = Q.reboot
 
-    def reboot(serials, say):
-        res = real(serials, say)
+    def reboot(serials, say, **kw):
+        res = real(serials, say, **kw)
         state["unfixed"].add(10694)
         return res
 

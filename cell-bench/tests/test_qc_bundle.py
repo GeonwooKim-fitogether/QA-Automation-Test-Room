@@ -285,7 +285,7 @@ def test_gnss_static_records_scene_pinned_window_and_holds_loop_lock(tmp_path, m
     monkeypatch.setattr(Q, "unlocked", lambda: sorted(stuck))
     monkeypatch.setattr(Q, "locked", lambda: sorted({x for col in lay for x in col} - stuck))
 
-    def reboot(serials, say):
+    def reboot(serials, say, **kw):
         calls.append(("reboot", sorted(serials), clock["t"]))
         if len([c for c in calls if isinstance(c, tuple) and c[0] == "reboot"]) > 1:
             stuck.difference_update(serials)
@@ -296,7 +296,8 @@ def test_gnss_static_records_scene_pinned_window_and_holds_loop_lock(tmp_path, m
     monkeypatch.setattr(Q.charge, "plug_set", lambda on, say: calls.append(("plug", on)) or {"ok": True})
     monkeypatch.setattr(Q, "start_tap", lambda test, minutes, log: calls.append(("tap", test, clock["t"])) or "tap")
     monkeypatch.setattr(Q, "stop_tap", lambda tap: None)
-    monkeypatch.setattr(Q, "qc_now", lambda: {"cells": {str(s): {"age_s": 1.0, "battery": 80} for s in range(10677, 10689)}})
+    # 독 배치 셀이 모두 실시간으로 들어온다(빠지면 LabSat 전에 멈춘다 — 아래 test_gnss_static_stops_before_labsat_when_a_dock_cell_is_silent)
+    monkeypatch.setattr(Q, "qc_now", lambda: {"cells": {str(s): {"age_s": 1.0, "battery": 80} for col in lay for s in col}})
     monkeypatch.setattr(Q, "reboot", reboot)
     monkeypatch.setattr(Q, "extract", lambda layout, say: tmp_path / "ftg_y_1")
     # 판정 구간 실시간 패킷 — 꽂은 1 · 3행 셀은 '회차 39.4 + 칸 기준값' 세기. 3행 1칸 셀은 그보다 5 dB 낮고, 3행 2칸 셀은 위치를 못 잡았다
@@ -317,7 +318,9 @@ def test_gnss_static_records_scene_pinned_window_and_holds_loop_lock(tmp_path, m
     monkeypatch.setattr(Q, "judge", judge)
     assert gnss_static_run.main(["2"]) == 0
     # 저장량 확인은 잠금 뒤 · 플러그 끄기와 장면 재생 전 — 받기에 걸린 시간이 판정 구간까지의 시간을 먹지 않게(2026-11-23)
-    assert calls[:5] == ["lock", "storage", ("plug", False), "stop", ("play", "S01-Static-GLE-8h", 300 * 60)]
+    # 장면은 독 배치 셀이 다 들어오는지 본 뒤에 튼다(2026-12-01)
+    assert calls[:3] == ["lock", "storage", ("plug", False)] and calls[3][0] == "tap"
+    assert calls[4:6] == ["stop", ("play", "S01-Static-GLE-8h", 300 * 60)]
     # 위치 잡기: 감쇠 0 → 들리는 셀 모두 재부팅 → 90초 뒤 못 잡은 '독' 셀만 재부팅(독 밖 99999 는 빼고) → 다 잡은 뒤 감쇠 18 → 끝나고 0
     reboots = [c for c in calls if isinstance(c, tuple) and c[0] == "reboot"]
     assert len(reboots) == 2 and reboots[1][1] == sorted({lay[0][0], lay[2][3]})
@@ -429,3 +432,26 @@ def test_lock_dock_counts_a_dock_cell_missing_from_the_live_file_as_not_locked(m
     bad, tap, took = gnss_static_run.lock_dock([10679, 10680, 1], "tap", lambda b, t: rebooted.append(sorted(b)) or t, lambda m: None)
     assert bad == [10680, 1] and rebooted and rebooted[0] == [1, 10680]
     assert Q.unlocked() == [10680] and Q.locked() == [10679]
+
+
+def test_gnss_static_stops_before_labsat_when_a_dock_cell_is_silent(tmp_path, monkeypatch):
+    """독 배치 셀 하나가 실시간 데이터를 안 보내면(저장 가득 참 등) LabSat 을 틀기 전에 멈추고 플러그를 다시 켠다(2026-12-01 QA 반려 ②).
+    실시간 데이터가 들어오는 셀에 기준 셀 R1 ~ R4 가 섞여 있어 대수(min_cells)는 넘어도 멈춰야 한다."""
+    calls, clock = [], {"t": 1000.0}
+    monkeypatch.setattr(Q, "DATA", tmp_path / "data")
+    monkeypatch.setattr(gnss_static_run.time, "time", lambda: clock["t"])
+    monkeypatch.setattr(gnss_static_run.time, "sleep", lambda s: clock.__setitem__("t", clock["t"] + s))
+    lay = Q.layout_columns("Y")
+    silent = lay[2][4]                                                    # 3행 5칸 셀
+    heard = [x for r in (0, 2) for x in lay[r] if x != silent] + [10683, 10684, 10686, 11620]     # 독 셀 11대 + 기준 셀 4대 = 15대
+    monkeypatch.setattr(Q, "LabSat", lambda: calls.append("labsat") or None)
+    monkeypatch.setattr(Q, "hold_loop_lock", lambda: object())
+    monkeypatch.setattr(Q, "storage_ready", lambda layout, say: {"mb": {}, "cleared": []})
+    monkeypatch.setattr(Q.charge, "plug_set", lambda on, say: calls.append(("plug", on)) or {"ok": True})
+    monkeypatch.setattr(Q, "start_tap", lambda test, minutes, log: "tap")
+    monkeypatch.setattr(Q, "stop_tap", lambda tap: None)
+    monkeypatch.setattr(Q, "qc_now", lambda: {"cells": {str(s): {"age_s": 1.0, "battery": 80} for s in heard}})
+    monkeypatch.setattr(Q, "reboot", lambda serials, say, **kw: calls.append("reboot"))
+    with pytest.raises(SystemExit, match=rf"독 배치 셀 \[{silent}\]"):
+        gnss_static_run.main(["2"])
+    assert "labsat" not in calls and "reboot" not in calls and calls[-1] == ("plug", True)

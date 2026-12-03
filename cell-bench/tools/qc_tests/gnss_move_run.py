@@ -145,7 +145,7 @@ def run_speed(rec, say, ls, tap, a, v: int, scene: str, preset: str, max_reboots
             return 1, tap
         say(f"속도 {v} mm/s {last.get('i')}번째 뒤 위치를 못 잡은 셀 {last.get('stuck')} — 재부팅하고 이어 간다({reboots}/{max_reboots})")
         RC.Q.stop_tap(tap)
-        RC.Q.reboot(last.get("stuck") or [], say)
+        RC.Q.reboot(last.get("stuck") or [], say, expect=None, storage_check=False)   # 시험 중 못 잡은 셀만
         tap = RC.Q.start_tap(a.tap_test, tap_minutes(a), rec.out / "tap.log")
         time.sleep(8)
         got, tap = RC.Q.gps_ready(ls, scene, say, tap, a.tap_test, rec.out, tap_minutes(a))

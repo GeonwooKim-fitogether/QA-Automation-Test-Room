@@ -177,7 +177,9 @@ def motor_once(log: Path, lock_tries: int = 24) -> tuple[int, str, str | None, f
     return rc, why, max(csvs, key=os.path.getmtime) if csvs else None, t_cmd
 
 
-COMM_ERR = ("SDO", "PacketError", "슬레이브 수", "WKC", "어댑터를 열지 못함", "PDO", "SAFE-OP", "OP 전환", "응답 없음")
+# ConfigMapError — PDO 를 IO 맵에 놓는 config_map(ecat.bring_up) 이 실패한 것. 서보 온보다 앞이다. 2026-11-30 19:25 goto 900 mm 시작에서
+# 'ConfigMapError: [PacketError(1, 1)]' 로 멈췄고 바로 뒤 scan 은 정상이었다(ATTN_SITE_20261130/try2/goto_900.log) — 다시 띄우면 되는 통신 오류다.
+COMM_ERR = ("SDO", "PacketError", "ConfigMapError", "슬레이브 수", "WKC", "어댑터를 열지 못함", "PDO", "SAFE-OP", "OP 전환", "응답 없음")
 RETRY_WAIT_S = (10, 20, 30)     # 드라이브 통신 오류 재시도 간격 — 2026-11-02 17:55 SDO 실패 뒤 드라이브가 다시 뜨는 데 1분 남짓 걸렸다
 
 
@@ -185,6 +187,54 @@ def comm_error(why: str | None) -> bool:
     """다시 띄우면 되는 실패인가 — 드라이브 통신 오류, 또는 PC 주기 지연으로 건 Quick stop(기계는 멀쩡, 2026-11-02 21:33 실측).
     그 밖의 안전 정지(입회 표지 · 추종 오차 · 끝 터치 · 경보)는 아니다."""
     return bool(why) and (any(k in why for k in COMM_ERR) or "주기 지연" in why) and "입회" not in why
+
+
+GOTO_APPROVAL = DEV / "goto-approval.json"
+MOTOR_RUNNING = DATA / "team" / "MOTOR_RUNNING"      # 팀 표지 — 모터가 도는 동안 다른 세션이 무거운 일을 하지 않는다(팀 헌장)
+
+
+def goto_once(mm: int, note: str, approved_by: str, log: Path) -> tuple[int, str]:
+    """레일을 왼쪽 끝에서 잰 절대 위치 mm 로 한 번 옮긴다(run_motion.py goto) → (반환 코드, 끝난 이유).
+    속도 · 가속도는 써 본 저속 범위(100 mm/s · 500 mm/s², 11-27 간섭 측정부터)로 고정한다 — 이 함수는 값을 바꾸지 않는다.
+    승인 파일(dev/goto-approval.json)은 run_motion 이 읽는 형식 그대로 쓴다. 도는 동안 MOTOR_RUNNING 을 둔다."""
+    GOTO_APPROVAL.write_text(json.dumps({"approved_by": approved_by, "approved_at": time.strftime("%Y-%m-%dT%H:%M:%S+09:00"),
+                                         "to_from_left_mm": mm, "vmax_mm_s": 100, "amax_mm_s2": 500, "note": note},
+                                        ensure_ascii=False, indent=1), encoding="utf-8")
+    mark = f"goto {mm} mm · {time.strftime('%H:%M:%S')} · {note}\n"
+    MOTOR_RUNNING.write_text(mark, encoding="utf-8")
+    try:
+        p = subprocess.run([PY, "-X", "utf8", str(ROOT / "run_motion.py"), "goto"], cwd=REPO,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+    finally:
+        GOTO_APPROVAL.unlink(missing_ok=True)              # 승인은 이 이동 한 번만 — 남겨 두면 다음 goto 가 같은 승인으로 돈다(QA 12-01)
+        try:
+            if MOTOR_RUNNING.read_text(encoding="utf-8") == mark:     # 내가 둔 표지만 지운다
+                MOTOR_RUNNING.unlink()
+        except OSError:
+            pass
+    txt = (p.stdout or "") + (p.stderr or "")
+    log.write_text(txt, encoding="utf-8")
+    why = next((l.split("끝난 이유: ")[-1] for l in txt.splitlines() if "끝난 이유" in l),
+               txt.strip().splitlines()[-1] if txt.strip() else "?")
+    return p.returncode, why
+
+
+def goto_retry(mm: int, note: str, approved_by: str, out: Path, say, once=goto_once) -> tuple[int, str]:
+    """goto_once 를 통신 오류(COMM_ERR — ConfigMapError · PacketError · OP 전환 …)일 때만 RETRY_WAIT_S 간격으로 다시 띄운다.
+    주기 지연 Quick stop 은 goto 에서는 다시 띄우지 않는다 — 원인을 모르는 채 다시 돌리지 않는다(Red팀 11-30). 입회 표지 · 추종 오차 ·
+    끝 터치 · 경보도 다시 띄우지 않는다. 실패한 시도의 기록은 goto_<mm>_fail<n>.log 로 남긴다."""
+    rc, why = 1, "?"
+    for k in range(len(RETRY_WAIT_S) + 1):
+        log = out / f"goto_{mm}.log"
+        rc, why = once(mm, note, approved_by, log)
+        say(f"goto {mm} mm → 코드 {rc} · {why}" + (f" (시도 {k + 1})" if k else ""))
+        if rc == 0 or not comm_error(why) or "주기 지연" in why or k == len(RETRY_WAIT_S):
+            break
+        if log.exists():
+            log.replace(out / f"goto_{mm}_fail{k + 1}.log")
+        say(f"드라이브 통신 오류로 본다 — {RETRY_WAIT_S[k]}초 뒤 다시 띄운다({k + 1}/{len(RETRY_WAIT_S)})")
+        time.sleep(RETRY_WAIT_S[k])
+    return rc, why
 
 
 def drive_ok(timeout_s: float = 60.0) -> tuple[bool, str]:

@@ -37,6 +37,11 @@ def tested_cells(columns: list[list[int]], rows: list[int]) -> list[int]:
     return [x for row in rows if 1 <= row <= len(columns) for x in columns[row - 1] if x]
 
 
+def dock_missing(dock: list[int], heard: list[int], unj) -> list[int]:
+    """독 배치에 있는데 실시간 데이터가 안 들어오는 셀(판정 불가 셀 · 셀 번호 없는 셀은 뺌) — 있으면 실행기는 LabSat 전에 멈춘다."""
+    return [x for x in dock if x not in heard and x not in unj and int(x) not in cell_models.NO_SERIAL]
+
+
 def lock_dock(dock: list[int], tap, restart_tap, say) -> tuple[list[int], object, float]:
     """독에 꽂은 셀이 모두 위치를 잡을 때까지 기다린다(독 밖 셀은 기다리지 않는다). FIRST_REBOOT_S 뒤에도 못 잡은 독 셀만 원격 재부팅하고,
     그 뒤 REBOOT_EVERY_S 마다 한 번 더. 재부팅은 라이브 포트를 쓰므로 restart_tap(bad, tap) 이 tap 을 멈추고 재부팅하고 다시 켠 tap 을 돌려준다.
@@ -200,13 +205,7 @@ def main(argv=None) -> int:
     s["storage"] = Q.storage_ready(a.layout, say)
     save()
     s["plug_off"] = Q.charge.plug_set(False, say)     # 배터리로 — 레일 운전이 끝나면 플러그가 켜져 있다(11-11 충전 중 회차 사고)
-    ls = Q.LabSat()
-    ls.stop()
-    time.sleep(2)
-    t_play = ls.play(Q.STATIC, from_s=int(a.from_min * 60))
-    s["t_play"] = t_play
-    say(f"장면 {Q.STATIC} {a.from_min:g}분부터 재생 · {ls.status()}")
-    say(f"위치 잡기는 감쇠 0 dB 에서 → {clean(ls._one('ATTN:00'))}")
+    ls = None
     dock = tested_cells(s["columns"], rows)
     # 기종 확인(2026-11-25) — 등록부 · 형식 표에 없거나 인사말이 등록부와 다른 셀은 판정 불가. 기록은 남기되 재부팅 · 위치 잡기 기다림에서 뺀다
     unj = unjudgeable_now(s)
@@ -214,8 +213,6 @@ def main(argv=None) -> int:
     if unj:
         say(f"판정 불가(기종 확인 필요) {len(unj)}대 — 시험은 같이 돌리고 기록은 남기되 판정 · 원격 재부팅 · 위치 잡기 기다림에서 뺀다: "
             + " · ".join(f"{x}({w})" for x, w in sorted(unj.items())))
-    scene_at = lambda m: t_play + (m - a.from_min) * 60          # 장면 m 분이 되는 PC 시각
-
     try:
         tap = Q.start_tap(TEST, 2, out / "tap.log")
         time.sleep(50)
@@ -228,7 +225,23 @@ def main(argv=None) -> int:
         save()
         if len(heard) < a.min_cells:
             raise SystemExit(f"들리는 셀이 {len(heard)}대뿐(필요 {a.min_cells})")
-        Q.reboot([x for x in heard if x not in unj], say)
+        # 독 배치 셀이 다 들어오는지 — LabSat 을 틀기 전에(2026-12-01 QA 반려: 실시간 데이터가 들어오는 셀에 기준 셀 R1 ~ R4 가 섞여 독 셀 2대가 끊겨도
+        # min_cells 를 넘겼다). 저장이 가득 찬 셀은 실시간 데이터가 끊겨 heard 에 없다. 판정 불가 셀은 기다리지 않으므로 묻지 않는다
+        if (miss := dock_missing(dock, heard, unj)):
+            s["dock_missing"] = miss
+            save()
+            Q.charge.plug_set(True, say)
+            raise SystemExit(f"독 배치 셀 {miss} 의 실시간 데이터가 없다 — LabSat 을 틀기 전에 멈춘다. 꺼졌거나 독 밖이거나 저장이 가득 찼다. "
+                             "가득 참이면 tools/qc_tests/full_cells_clear.py <주소> --targets <셀> 로 받고 비운 뒤 다시 띄운다")
+        ls = Q.LabSat()
+        ls.stop()
+        time.sleep(2)
+        t_play = ls.play(Q.STATIC, from_s=int(a.from_min * 60))
+        s["t_play"] = t_play
+        say(f"장면 {Q.STATIC} {a.from_min:g}분부터 재생 · {ls.status()}")
+        say(f"위치 잡기는 감쇠 0 dB 에서 → {clean(ls._one('ATTN:00'))}")
+        scene_at = lambda m: t_play + (m - a.from_min) * 60          # 장면 m 분이 되는 PC 시각
+        Q.reboot([x for x in heard if x not in unj], say, expect=a.min_cells)     # 저장량 · 돌아온 대수 확인(2026-11-30)
         say("다시 켬")
         tap_min = (a.rec_to - a.from_min) + 15
         tap = Q.start_tap(TEST, tap_min, out / "tap.log")
@@ -236,7 +249,7 @@ def main(argv=None) -> int:
 
         def restart_tap(bad, old):
             Q.stop_tap(old)
-            Q.reboot(bad, say)
+            Q.reboot(bad, say, expect=None, storage_check=False)     # 못 잡은 셀만 — 대수는 lock_dock 이 본다
             new = Q.start_tap(TEST, tap_min, out / "tap.log")
             time.sleep(8)
             return new
@@ -268,7 +281,8 @@ def main(argv=None) -> int:
         say(f"기록 끝(장면 {a.rec_to:g}분)")
         Q.stop_tap(tap)
     finally:
-        say(f"감쇠 0 → {clean(ls._one('ATTN:00'))}")
+        if ls is not None:
+            say(f"감쇠 0 → {clean(ls._one('ATTN:00'))}")
         save()
     try:
         first_gate(s, out, say, a)

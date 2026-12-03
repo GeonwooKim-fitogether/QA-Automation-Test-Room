@@ -41,7 +41,7 @@ def cells(tmp_path, monkeypatch):
             (tmp_path / "cells_not_cleared.json").write_text(json.dumps({str(s): {"size_mb": 150.0} for s in left}), encoding="utf-8")
         monkeypatch.setattr(RC, "serials", lambda name: sorted([*sizes, *gone]))
 
-        def reboot(serials, say):
+        def reboot(serials, say, **kw):
             seen["reboot"].append(sorted(serials))
             return {s: CellResult(s, "ip", size=None if v is None else int(v * MB), error="상태 응답 없음" if v is None else None)
                     for s, v in sizes.items()}
@@ -131,7 +131,7 @@ def test_a_busy_live_port_stops_with_one_line(cells, monkeypatch):
     set_up, seen = cells
     set_up({10680: 12.0})
 
-    def busy(serials, say):
+    def busy(serials, say, **kw):
         raise PortBusy("60222")
 
     monkeypatch.setattr(Q, "reboot", busy)
@@ -178,7 +178,7 @@ def test_hello_model_is_checked_against_the_registry_on_the_same_status_query(ce
     set_up, seen = cells
     set_up({10680: 12.0, 10681: 12.0})
     hello = {10680: {"serial": 10680, "model": "CLBY-4B", "fw": "0.99"}, 10681: {"serial": 10681, "model": "CLBY-2A", "fw": "0.99"}}
-    monkeypatch.setattr(Q, "reboot", lambda serials, say: {s: CellResult(s, "ip", size=12 * MB, hello=hello[s]) for s in serials})
+    monkeypatch.setattr(Q, "reboot", lambda serials, say, **kw: {s: CellResult(s, "ip", size=12 * MB, hello=hello[s]) for s in serials})
     doc = Q.storage_ready("Y", say_to(seen))
     assert doc["model_mismatch"] == {"10681": "인사말 기종 CLBY-2A ≠ 등록부 CLBY-4B"} and doc["hello"]["10680"]["model"] == "CLBY-4B"
     assert any("등록부와 다른 셀" in m and "10681" in m for m in seen["log"])
