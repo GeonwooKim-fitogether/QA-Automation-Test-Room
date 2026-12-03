@@ -50,18 +50,20 @@ def lock_held(path: Path) -> bool:
         return False
 
 
-def watch_frame(qc: qc_live.QcLive, now: float) -> dict:
+def watch_frame(qc: qc_live.QcLive, now: float, layout_claim: str | None = None) -> dict:
     """QcLive 한 장을 '회차 밖'으로 바꾼다 — 단계 키만 watch, 나머지 칸(셀 · 배치 · 배치 밖 셀)은 그대로."""
     fr = qc.frame(now)
     fr["step"] = {**fr["step"], "key": WATCH, "index": None}
     fr["test"] = None
     fr["watch"] = True
+    if layout_claim:                                   # 사람이 '지금 독 배치가 이 이름과 같다'고 정해 준 때만 칸 자리를 주장한다
+        fr["conditions"] = {**fr.get("conditions", {}), "layout_source": {"from": "last_run", "name": layout_claim, "at": None}}
     return fr
 
 
 class Keeper:
     def __init__(self, layout: str, every: float, lock: Path = charge.LOOP_LOCK, qc_file: Path = qc_live.QC_FILE,
-                 make_tap=None) -> None:
+                 make_tap=None, claim: bool = False) -> None:
         self.layout, self.every, self.lock, self.qc_file = layout, every, lock, qc_file
         self.make_tap = make_tap or (lambda qc: LiveTap(Config(), Path(os.devnull), qc))
         self.tap = None
@@ -69,6 +71,7 @@ class Keeper:
         self.next_try = 0.0
         self.next_write = 0.0
         self.busy_said = False
+        self.claim = claim
 
     def _release(self, why: str) -> None:
         if self.tap is not None:
@@ -106,7 +109,7 @@ class Keeper:
             log("포트를 쥠 — 회차 밖 실시간 보기 시작")
         if now >= self.next_write:
             try:
-                write_json_atomic(self.qc_file, watch_frame(self.qc, now))
+                write_json_atomic(self.qc_file, watch_frame(self.qc, now, self.layout if self.claim else None))
             except (OSError, ValueError) as e:
                 log(f"qc_now 쓰기 실패 — {e}")
             self.next_write = now + self.every
@@ -125,10 +128,12 @@ class Keeper:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--layout", default="Y", help="배치 이름(motionbench/dock_layout.json) — 셀 자리 표시에 쓴다")
+    ap.add_argument("--claim-layout", action="store_true",
+                    help="지금 독 배치가 --layout 과 같다고 화면에 알린다(칸 자리 그림을 그린다). 모르면 쓰지 않는다 — 화면은 번호 순 카드")
     ap.add_argument("--every", type=float, default=5.0, help="qc_now 쓰는 간격 초(기본 5 — 클라우드 쓰기 간격)")
     a = ap.parse_args()
     proc.safe_stdio()
-    k = Keeper(a.layout, a.every)
+    k = Keeper(a.layout, a.every, claim=a.claim_layout)
     log(f"늘 켜진 기록기 시작 · 잠금 {k.lock} · qc_now {k.qc_file} · {a.every:g}초마다")
     try:
         while True:

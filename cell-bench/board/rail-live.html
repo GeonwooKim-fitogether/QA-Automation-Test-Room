@@ -407,7 +407,8 @@ function onQcNow(obj,silent){
 }
 // 파일 나이 — 서버가 잰 _file_age_s 를 먼저 쓴다(이 창을 연 PC 의 시계가 제어 PC 와 달라도 맞다). 없으면 t 로
 const ageOf=v=>v&&num(v.fileAge)?v.fileAge:v&&num(v.t)?Date.now()/1000-v.t:null;
-const staleOf=v=>{const a=ageOf(v);return a!=null&&a>PAGE_STALE_S;};
+// 회차 밖(늘 켜진 기록기 tools/live_keeper.py, 단계 watch)은 5초마다 쓰므로 15초까지 기다린다
+const staleOf=v=>{const a=ageOf(v);return a!=null&&a>(v&&v.watch?Math.max(PAGE_STALE_S,15):PAGE_STALE_S);};
 
 /* ======================================================================
    2. 어댑터 — qc_now.json 모양(v4 7-5 의 3)을 화면 모델로 바꾼다. 판정은 만들지 않는다
@@ -446,6 +447,7 @@ function adaptNow(o){
   const al=(Array.isArray(m.alarms)?m.alarms:[]).map(x=>Array.isArray(x)?{ts:parseTs(x[0]),at:String(x[0]),txt:String(x[1]==null?'':x[1])}:{ts:null,at:'',txt:String(x)});
   return{
     idle:false, demo:o.source==='demo', t:o.t, fileAge, stamp:o.stamp, part, parts, test:o.test||c.test||null,
+    watch:st.key==='watch'||o.watch===true,   // 회차 밖 실시간 보기(늘 켜진 기록기) — 시험 값이 아니다
     cond:{sky:unk(c.sky),site:unk(c.site),repeater:unk(c.repeater),corrections:unk(c.corrections),set:unk(c.set),cell_type:unk(c.cell_type),
       fw:unk(c.fw),dock:unk(c.dock),protocol:unk(c.protocol),scene:(c.scene&&c.scene.name)||'미확인',sceneMode:(c.scene&&c.scene.mode)||'미확인',
       sim:(c.simulator&&c.simulator.model)||null,rf:c.rf&&num(c.rf.level_dbm)?c.rf.level_dbm:null,
@@ -536,7 +538,8 @@ function renderTop(){
   else if(VM.idle)L.push('<span class="lz s-idle">시험 없음</span>');
   else{
     // 파일이 5초 넘게 그대로면 '시험 중' 대신 '갱신 멈춤' — 아래 값은 모두 굳은 값이다
-    L.push(stale?`<span class="lz bold s-warn" role="status">갱신 멈춤 · ${Math.round(age)}초 전</span>`:`<span class="lz s-brand">시험 중 · 파트 <span class="mono">${esc(VM.part)}</span></span>`);
+    L.push(stale?`<span class="lz bold s-warn" role="status">갱신 멈춤 · ${Math.round(age)}초 전</span>`:VM.watch?'<span class="lz s-brand">회차 밖 · 실시간 보기</span>':`<span class="lz s-brand">시험 중 · 파트 <span class="mono">${esc(VM.part)}</span></span>`);
+    L.push('<span class="lz s-idle">탐색값 · QA 전</span>');   // 화면 값은 판정값이 아니다(Red 조건 12-03)
     const al=VM.motor.alarms, la=al[al.length-1];
     if(al.length||VM.motor.state==='alarm')L.push(`<span class="lz ${VM.motor.alarmNow?'bold ':''}s-bad" ${VM.motor.alarmNow?'role="alert"':''}>장비 경고${al.length>1?` ${al.length}건`:''}${la?' · '+esc(la.txt):''}${la&&la.at?` <span class="mono">${esc(la.at.slice(11))}</span>`:''}</span>`);
     if(VM.agg.lostN)L.push(`<span class="lz s-bad">수신 손실 <span class="mono">${VM.agg.lostN}</span></span>`);
@@ -1185,7 +1188,10 @@ async function pollCloud(){
 // 결과판에서 화면 모드를 바꾸면(같은 출처의 localStorage) 따라간다
 window.addEventListener('storage',e=>{if(e.key!=='theme')return;let m='auto';try{m=JSON.parse(e.newValue||'"auto"')}catch(x){}
   const d=m==='dark'||(m==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');renderTheme();render();});
-if(CL){pollCloud(); setInterval(pollCloud,2000);}else{poll(); setInterval(poll,1000);}
+// 클라우드는 탭이 보일 때만 읽는다(숨긴 탭 · 꺼진 폰 화면은 0 — 무료 요금제 나가는 데이터 한도). 회차 밖(watch)은 쓰는 간격과 같은 5초마다
+function cloudLoop(){const wait=VM&&VM.watch?5000:2000;setTimeout(()=>{if(!document.hidden)pollCloud();cloudLoop();},wait);}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&CL)pollCloud();});
+if(CL){pollCloud(); cloudLoop();}else{poll(); setInterval(poll,1000);}
 })();
 </script>
 </body>
