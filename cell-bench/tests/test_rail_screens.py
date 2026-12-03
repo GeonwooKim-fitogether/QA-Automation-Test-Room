@@ -508,7 +508,7 @@ def test_cloud_deploy_carries_the_same_live_page():
     """클라우드판의 '실시간'은 deploy/board/rail-live.html 을 연다 — tools/build_cloud_board.py 가 원본을 그대로 복사한다."""
     assert (ROOT / "deploy" / "board" / "rail-live.html").read_bytes() == (ROOT / "board" / "rail-live.html").read_bytes()
     assert "const CL=(()=>{try{return window.parent!==window&&window.parent.CLOUD_CONFIG||null;}" in LIVE
-    assert "rest/v1/rail_now?select=payload,file_mtime&id=eq.rail" in LIVE and "setInterval(pollCloud,2000)" in LIVE
+    assert "rest/v1/rail_now?select=payload,file_mtime&id=eq.rail" in LIVE and "VM&&VM.watch?5000:2000" in LIVE and "if(!document.hidden)pollCloud()" in LIVE   # 시험 중 2초 · 회차 밖 5초 · 숨긴 탭은 읽지 않음
 
 
 def test_live_diff_card_uses_the_protocol_group_rule():

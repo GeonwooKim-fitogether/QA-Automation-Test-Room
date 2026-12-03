@@ -147,6 +147,7 @@ class QcLive:
         self.times: dict[int, deque] = {s: deque(maxlen=64) for s in self.serials}
         self.fix_t: dict[int, float] = {}
         self.stray: dict[int, float] = {}           # 배치에 없는 셀이 마지막으로 들린 시각 — 버리지 않고 알린다(셀을 바꾸고 배치를 안 고친 경우)
+        self.stray_last: dict[int, dict] = {}       # 배치에 없는 셀의 마지막 값 — 화면용 stray_values 만(12-03)
         self._lock = threading.Lock()              # feed 는 수신 스레드, frame 은 쓰기 스레드
         self.cond = {"protocol": "v4", "test": self.test, "part": self._board_part, "site": site, "sky": sky, "repeater": repeater, "corrections": corrections,
                      "set": set_name, "cell_type": set_name, "fw": "미확인", "dock": f"DKP{set_name}-1C",
@@ -162,6 +163,7 @@ class QcLive:
         if g.serial not in self.dock:
             with self._lock:
                 self.stray[g.serial] = now
+                self.stray_last[g.serial] = {"t": now, "fix": g.fix, "cn0": g.cn0, "sats": g.sats, "battery": d[52]}
             return
         with self._lock:
             self._feed(g, d[52], now)
@@ -198,6 +200,10 @@ class QcLive:
         with self._lock:
             cells = {str(s): self._cell(s, now) for s in self.serials}
             stray = sorted(s for s, t in self.stray.items() if now - t <= 10)
+            # 배치 밖 셀의 값 — 화면만 읽는다. cells 에 넣지 않는다(실행기의 셀 세기 · 위치 잡기 기다림이 독 셀만 보게, Red 12-03)
+            sv = {str(s): {"age_s": round(now - x["t"], 1), "fix": x["fix"], "cn0": x["cn0"], "sats": x["sats"],
+                           "battery": x["battery"] if 0 <= x["battery"] <= 100 else None}
+                  for s, x in self.stray_last.items() if now - x["t"] <= 60}
         return {"source": SOURCE, "t": round(now, 3), "stamp": time.strftime("%Y%m%d-%H%M%S", time.localtime(self.started)),
                 "conditions": self.cond, "test": self.test, "part": self._board_part, "step": step, "motor": motor,
-                "cells": cells, "grid": self.grid, "stray_cells": stray}
+                "cells": cells, "grid": self.grid, "stray_cells": stray, "stray_values": sv}

@@ -39,6 +39,32 @@ class StopRequested(Exception):
 DEFAULT_DATA = Path(__file__).resolve().parents[1] / "data"
 
 
+WATCH_FRESH_S = 30.0   # 늘 켜진 기록기(tools/live_keeper.py)의 watch_now.json 을 '살아 있음'으로 보는 나이(5초마다 씀)
+
+
+def live_source(folder: Path, now: float | None = None) -> Path:
+    """결과판이 올릴 실시간 파일 — 시험 중이면 qc_now.json, 시험이 없으면(파일 없음 · idle) 늘 켜진 기록기의 watch_now.json
+    (WATCH_FRESH_S 안에 쓰였을 때만). 실행기 · 충전 유지 · 백업은 이 함수를 쓰지 않고 qc_now.json 만 본다."""
+    import json
+    now = time.time() if now is None else now
+    qc, watch = folder / "qc_now.json", folder / "watch_now.json"
+    try:
+        d = json.loads(qc.read_text(encoding="utf-8"))
+        st = d.get("step") if isinstance(d, dict) else None
+        if not (isinstance(st, dict) and st.get("key") == "idle"):
+            return qc
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        return qc                                      # 쓰는 중 · 깨짐 — 원래대로 qc_now 를 보게 둔다
+    try:
+        if now - watch.stat().st_mtime <= WATCH_FRESH_S:
+            return watch
+    except OSError:
+        pass
+    return qc
+
+
 def live_dir(data: Path | None = None) -> Path:
     r"""1~2초마다 다시 쓰는 실시간 파일(qc_now.json · rail_batt.json)을 두는 폴더.
     2026-11-06 확인 시험: 같은 쓰기를 C:\Dev 안에서 하면 파일 감시 드라이버의 커널 메모리(FMsl · File · MmCa · CBfs)가 50분에
