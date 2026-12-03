@@ -7,7 +7,10 @@
 - 이 기록기는 0.2초마다 그 잠금 파일의 첫 바이트를 '읽기만' 한다. Windows 에서 잠긴 바이트는 읽기가 PermissionError 로 실패한다.
   잠금을 쥐었다 놓는 방식은 실행기와 같은 순간에 겹치면 실행기가 '잠금을 다른 프로그램이 쥐고 있다'로 멈추므로 쓰지 않는다.
 - 잠금이 걸리면 1초 안에 포트를 놓고 qc_now 쓰기를 멈춘다(실행기의 live_tap 이 이어 쓴다). 풀리면 다시 쥔다.
-- 잠금 없이 포트를 쥔 다른 프로그램(손으로 띄운 live_tap 등)이 있으면 5초마다 다시 시도만 한다.
+- 잠금 없이 포트를 여는 실행기(run_common 의 storage_ready · rail_cells · attn_sweep 등)는 cellbench/cells.py 의 bind_live_udp 가
+  막히는 순간 '포트를 달라'는 표지(PORT_REQUEST)를 남기고 15초까지 다시 시도한다. 기록기는 0.2초마다 표지를 보고, 새 표지면
+  바로 포트를 놓은 뒤 YIELD_S(60초) 동안 다시 쥐지 않는다 — 실행기가 포트를 열고 닫기를 되풀이해도 그 사이에 끼지 않게.
+- 표지 없이 포트를 쥔 다른 프로그램이 있으면 5초마다 다시 시도만 한다.
 
 Raw data — 회차 밖에도 live_tap 과 같은 형식으로 data/live_raw/<시각>_keep.bin 에 남긴다(회차 밖 RF 탐색을 나중에 다시 계산할 수 있게,
 실험 세션 12-03). 한 시간마다 새 파일, --keep-hours(기본 24시간)보다 오래된 '_keep' 파일만 지운다 — 실행기 파일은 건드리지 않는다.
@@ -28,7 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from cellbench import proc  # noqa: E402
-from cellbench.cells import PortBusy  # noqa: E402
+from cellbench.cells import PORT_REQUEST, PortBusy  # noqa: E402
 from cellbench.config import Config  # noqa: E402
 from cellbench.control import write_json_atomic  # noqa: E402
 from motionbench import charge, qc_live  # noqa: E402
@@ -37,6 +40,7 @@ from motionbench.live_tap import DATA as RAW, LiveTap  # noqa: E402
 WATCH = "watch"          # 회차 밖 실시간 보기 — 결과판이 '회차 밖'으로 그린다
 SUFFIX = "_keep"         # 이 기록기가 쓴 Raw data 파일 이름 꼬리 — 지울 때 이것만 지운다
 ROTATE_S = 3600.0
+YIELD_S = 60.0           # 표지를 받고 포트를 놓은 뒤 다시 쥐지 않는 시간(새 표지마다 다시 센다)
 MIN_FREE_GB = 20.0       # tools/archive_raw.py ensure_space(min_gb=20) 과 같은 바닥
 
 
@@ -69,18 +73,28 @@ def watch_frame(qc: qc_live.QcLive, now: float, layout_claim: str | None = None)
 
 class Keeper:
     def __init__(self, layout: str, every: float, lock: Path = charge.LOOP_LOCK, qc_file: Path = qc_live.QC_FILE,
-                 make_tap=None, claim: bool = False, raw: Path = RAW, keep_hours: float = 24.0) -> None:
+                 make_tap=None, claim: bool = False, raw: Path = RAW, keep_hours: float = 24.0,
+                 request: Path = PORT_REQUEST) -> None:
         self.layout, self.every, self.lock, self.qc_file = layout, every, lock, qc_file
         self.raw, self.keep_hours = raw, keep_hours
         # bind_wait=0 — 이 기록기는 포트를 기다리지 않는다(기다리는 동안 수집 잠금을 못 보면 실행기를 막는다)
         self.make_tap = make_tap or (lambda qc: LiveTap(Config(), self._raw_path(), qc, bind_wait=0))
         self.rotate_at = 0.0
+        self.request = request
+        self.req_seen = self._req_mtime()                # 켜기 전에 남은 표지는 지난 일
+        self.quiet_until = 0.0
         self.tap = None
         self.qc = None
         self.next_try = 0.0
         self.next_write = 0.0
         self.busy_said = False
         self.claim = claim
+
+    def _req_mtime(self) -> float:
+        try:
+            return self.request.stat().st_mtime
+        except OSError:
+            return 0.0
 
     def _raw_path(self) -> Path:
         self.raw.mkdir(parents=True, exist_ok=True)
@@ -119,6 +133,17 @@ class Keeper:
         if lock_held(self.lock):
             self._release("수집 실행기 잠금이 걸림(회차 시작)")
             self.next_try = 0.0
+            return "yield"
+        m = self._req_mtime()
+        if m > self.req_seen:                              # 다른 프로그램이 포트를 청함
+            self.req_seen = m
+            self.quiet_until = now + YIELD_S
+            try:
+                who = self.request.read_text(encoding="utf-8").split()[0]
+            except (OSError, IndexError):
+                who = "?"
+            self._release(f"다른 프로그램(pid {who})이 포트를 청함 — {YIELD_S:g}초 비켜 줌")
+        if now < self.quiet_until:
             return "yield"
         if self.tap is not None and now >= self.rotate_at:
             self._release("한 시간 — 새 Raw data 파일로")

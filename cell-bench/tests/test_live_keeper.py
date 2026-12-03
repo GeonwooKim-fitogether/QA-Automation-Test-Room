@@ -1,5 +1,6 @@
 """늘 켜진 기록기(tools/live_keeper.py) · live_tap 포트 다시 시도 · qc_live 배치 밖 셀 — 장비 없이 본다."""
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -49,7 +50,7 @@ def test_lock_held_reads_without_taking_the_lock(tmp_path):
 def test_keeper_yields_on_lock_and_takes_back(tmp_path, monkeypatch):
     lk, qf = tmp_path / "qc_loop.lock", tmp_path / "qc_now.json"
     taps = []
-    k = K.Keeper("Y", 5.0, lock=lk, qc_file=qf, make_tap=lambda qc: taps.append(FakeTap(qc)) or taps[-1])
+    k = K.Keeper("Y", 5.0, lock=lk, qc_file=qf, request=tmp_path / "req", make_tap=lambda qc: taps.append(FakeTap(qc)) or taps[-1])
     assert k.step(1000.0) == "hold" and taps[0].started
     taps[0].qc.feed(pkt(10781, 25, 3), 1001.0)                         # 배치표 밖 셀
     taps[0].qc.feed(pkt(10677, 38, 13), 1001.0)
@@ -70,7 +71,7 @@ def test_keeper_retries_when_someone_else_holds_the_port(tmp_path):
     def busy(qc):
         calls["n"] += 1
         raise PortBusy("UDP 60222 를 이미 다른 프로그램이 쓰고 있다")
-    k = K.Keeper("Y", 5.0, lock=tmp_path / "l", qc_file=tmp_path / "q.json", make_tap=busy)
+    k = K.Keeper("Y", 5.0, lock=tmp_path / "l", qc_file=tmp_path / "q.json", request=tmp_path / "req", make_tap=busy)
     assert k.step(100.0) == "busy" and k.step(103.0) == "busy" and calls["n"] == 1   # 5초마다만 다시
     assert k.step(105.1) == "busy" and calls["n"] == 2
     assert not (tmp_path / "q.json").exists()                          # 쥐지 못했으면 qc_now 를 쓰지 않는다
@@ -112,7 +113,7 @@ def test_keeper_keeps_raw_and_prunes_only_its_own_files(tmp_path):
     import os
     for f in (old_k, old_run):
         os.utime(f, (1, 1))                                          # 아주 오래된 파일
-    k = K.Keeper("Y", 5.0, lock=tmp_path / "l", qc_file=tmp_path / "q.json", raw=raw, keep_hours=24)
+    k = K.Keeper("Y", 5.0, lock=tmp_path / "l", qc_file=tmp_path / "q.json", raw=raw, keep_hours=24, request=tmp_path / "req")
     p = k._raw_path()
     assert p.parent == raw and p.name.endswith("_keep.bin")
     assert not old_k.exists() and old_run.exists() and new_k.exists()   # 실행기 파일은 지우지 않는다
@@ -133,8 +134,41 @@ def test_keeper_frees_space_from_oldest_keep_files(tmp_path):
     fs = [raw / f"2026120{d}-000000_keep.bin" for d in (1, 2, 3)] + [raw / "20261201-000000.bin"]
     for f in fs:
         f.write_bytes(b"x")
-    k = K.Keeper("Y", 5.0, lock=tmp_path / "l", qc_file=tmp_path / "q.json", raw=raw, keep_hours=24)
+    k = K.Keeper("Y", 5.0, lock=tmp_path / "l", qc_file=tmp_path / "q.json", raw=raw, keep_hours=24, request=tmp_path / "req")
     free = iter([10.0, 15.0, 25.0])                                  # 20 GB 아래 두 번 → 오래된 _keep 두 개
     gone = k._prune(free_gb=lambda: next(free, 25.0))
     assert [g.name for g in gone] == ["20261201-000000_keep.bin", "20261202-000000_keep.bin"]
     assert fs[2].exists() and fs[3].exists()                         # 가장 새 _keep · 실행기 파일은 남음
+
+
+def test_keeper_yields_to_a_port_request_without_the_lock(tmp_path, monkeypatch):
+    """잠금 없이 포트를 여는 실행기(QA 반려 12-03) — bind_live_udp 가 남긴 표지를 보면 포트를 놓고 60초 동안 다시 쥐지 않는다."""
+    import os
+    req = tmp_path / "req"
+    taps = []
+    k = K.Keeper("Y", 5.0, lock=tmp_path / "l", qc_file=tmp_path / "q.json", request=req,
+                 make_tap=lambda qc: taps.append(FakeTap(qc)) or taps[-1])
+    assert k.step(1000.0) == "hold"
+    req.write_text("4242 1000.5", encoding="utf-8")
+    os.utime(req, (2000, 2000))                                      # 새 표지
+    assert k.step(1001.0) == "yield" and taps[0].stopped and k.tap is None
+    assert k.step(1050.0) == "yield" and len(taps) == 1              # 60초 안에는 다시 쥐지 않는다
+    assert k.step(1061.5) == "hold" and len(taps) == 2               # 지나면 다시 쥔다
+    assert k.step(1062.0) == "hold" and len(taps) == 2               # 같은 표지로는 다시 비키지 않는다
+
+
+def test_waiting_bind_leaves_a_port_request(tmp_path, monkeypatch):
+    from cellbench import cells
+    req = tmp_path / "req"
+    monkeypatch.setattr(cells, "PORT_REQUEST", req)
+    hold = cells.bind_live_udp(0)
+    port = hold.getsockname()[1]
+    try:
+        with pytest.raises(PortBusy):
+            cells.bind_live_udp(port)                                # 기다리지 않으면 표지를 남기지 않는다
+        assert not req.exists()
+        with pytest.raises(PortBusy):
+            cells.bind_live_udp(port, wait=0.2, every=0.05)          # 기다리면 처음 막힌 순간 표지
+        assert req.read_text(encoding="utf-8").split()[0] == str(os.getpid())
+    finally:
+        hold.close()

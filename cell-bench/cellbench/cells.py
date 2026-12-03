@@ -9,7 +9,9 @@ CellLink: 셀을 깨워(0x10) 들어온 TCP 접속에서 상태(0x11)·추출(0x
 """
 from __future__ import annotations
 
+import os
 import socket
+import tempfile
 import struct
 import threading
 import time
@@ -62,7 +64,10 @@ class PortBusy(RuntimeError):
     """다른 프로그램(보통 run_cycle.py)이 이미 셀 라이브 포트를 받고 있다."""
 
 
-LIVE_BIND_WAIT_S = 15.0   # 늘 켜진 기록기(tools/live_keeper.py)가 수집 잠금을 보고 포트를 놓는 데 1초 안팎 — 넉넉히 기다린다
+LIVE_BIND_WAIT_S = 15.0   # 늘 켜진 기록기(tools/live_keeper.py)가 포트를 놓는 데 1초 안팎 — 넉넉히 기다린다
+# 포트를 달라는 표지 — 기다리며 포트를 여는 쪽이 PortBusy 를 처음 만나면 남긴다. 늘 켜진 기록기가 이것을 보고 포트를 놓는다
+# (잠금을 쥐지 않고 포트를 여는 실행기도 고치지 않고 넘겨받게, QA 반려 12-03). 같은 사용자의 임시 폴더라 모든 체크아웃이 같은 파일을 본다
+PORT_REQUEST = Path(tempfile.gettempdir()) / "cellbench_live_port_request"
 
 
 def bind_live_udp(port: int, wait: float = 0.0, every: float = 0.5, sleep=time.sleep, clock=time.monotonic) -> socket.socket:
@@ -72,9 +77,10 @@ def bind_live_udp(port: int, wait: float = 0.0, every: float = 0.5, sleep=time.s
     제멋대로 간다. 시험 중에 도구를 하나 띄웠다가 시험 쪽이 신호를 못 받아 '셀 끊김'으로 기록되는 일을
     막으려고, 두 번째로 여는 쪽은 조용히 나눠 받지 않고 PortBusy 로 실패하게 한다.
     (TCP 명령 포트는 추출 묶음마다 다시 열어야 해서 독점으로 잡지 않는다.)
-    wait 초까지는 every 초마다 다시 시도한다 — 회차 실행기가 수집 잠금을 걸면 늘 켜진 기록기가 포트를 놓는 틈을 기다린다.
+    wait 초까지는 every 초마다 다시 시도한다. 기다릴 때는 처음 막힌 순간 PORT_REQUEST 를 남겨 늘 켜진 기록기에 포트를 청한다.
     """
     end = clock() + wait
+    asked = False
     while True:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -85,6 +91,12 @@ def bind_live_udp(port: int, wait: float = 0.0, every: float = 0.5, sleep=time.s
         except OSError as e:
             s.close()
             if clock() < end:
+                if not asked:
+                    asked = True
+                    try:
+                        PORT_REQUEST.write_text(f"{os.getpid()} {time.time():.3f}", encoding="utf-8")
+                    except OSError:
+                        pass
                 sleep(every)
                 continue
             raise PortBusy(f"UDP {port} 를 이미 다른 프로그램이 쓰고 있다 — run_cycle.py 가 돌고 있으면 "
