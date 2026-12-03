@@ -239,7 +239,7 @@ def test_set_judgement_blocks_mixed_unknown_and_contradiction():
 # live_tap ---------------------------------------------------------------------------------------------------------
 
 def test_live_tap_records_raw_datagrams_and_keeps_listener_behaviour(tmp_path, monkeypatch):
-    def loopback(port):                            # 0.0.0.0:60222 대신 127.0.0.1 의 임의 포트 — 셀에도 실제 포트에도 붙지 않는다
+    def loopback(port, **kw):                      # 0.0.0.0:60222 대신 127.0.0.1 의 임의 포트 — 셀에도 실제 포트에도 붙지 않는다
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.bind(("127.0.0.1", 0))
         return s

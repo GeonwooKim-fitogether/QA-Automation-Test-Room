@@ -38,7 +38,7 @@ def test_frame_has_v4_fields_and_cell_values():
     assert c["packets_10s"] == 3 and c["age_s"] == 0.5 and c["fix_age_s"] == 1.5 and c["dock"] == {"col": 1, "row": 1}
     n = f["cells"]["11619"]
     assert n["fix"] == "N" and n["sog_raw"] is None and n["fix_age_s"] is None   # 고정 없으면 속도를 싣지 않는다
-    assert f["cells"]["10683"]["age_s"] is None and "65000" not in f["cells"]
+    assert f["cells"]["10683"]["age_s"] is None and f["cells"]["65000"]["dock"] is None   # 배치표 밖 셀도 값을 싣는다(12-03 '모든 셀')
     json.dumps(f, allow_nan=False)                                          # NaN · Infinity 없음 (7-6 의 6)
 
 
@@ -154,5 +154,5 @@ def test_layout_name_and_stray_cells_are_reported():
     q.feed(_pkt(65000), 101.0)
     f = q.frame(101.5)
     assert f["conditions"]["layout"] == "Y-swap" and f["conditions"]["site"] == "outdoor"
-    assert f["stray_cells"] == [65000] and "65000" not in f["cells"]
+    assert f["stray_cells"] == [65000] and f["cells"]["65000"]["dock"] is None          # 번호와 함께 값도(12-03)
     assert q.frame(120.0)["stray_cells"] == []                              # 10초 넘게 안 들리면 뺀다
