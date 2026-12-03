@@ -1,0 +1,150 @@
+"""늘 켜진 기록기 — 회차가 없을 때 셀 라이브(UDP 60222)를 쥐고, 모든 셀의 실시간 요약을 qc_now.json 에 5초마다 쓴다.
+
+결과판 서버(serve_board.py)는 qc_now.json 이 바뀔 때만 클라우드 표 rail_now 를 덮어쓰므로, 이 기록기가 쓰는 5초가 곧
+클라우드 결과판 '레일 시험 > 실시간'의 회차 밖 갱신 간격이다. 회차 중에는 실행기의 live_tap 이 1초마다 쓰고 결과판이 2초마다 올린다.
+
+포트 넘기기 — 실행기(qc_round · RF 탐색 · GNSS-정지)는 시작할 때 수집 실행기 잠금(data/qc_loop.lock)을 먼저 쥔다.
+- 이 기록기는 0.2초마다 그 잠금 파일의 첫 바이트를 '읽기만' 한다. Windows 에서 잠긴 바이트는 읽기가 PermissionError 로 실패한다.
+  잠금을 쥐었다 놓는 방식은 실행기와 같은 순간에 겹치면 실행기가 '잠금을 다른 프로그램이 쥐고 있다'로 멈추므로 쓰지 않는다.
+- 잠금이 걸리면 1초 안에 포트를 놓고 qc_now 쓰기를 멈춘다(실행기의 live_tap 이 이어 쓴다). 풀리면 다시 쥔다.
+- 잠금 없이 포트를 쥔 다른 프로그램(손으로 띄운 live_tap 등)이 있으면 5초마다 다시 시도만 한다.
+
+쓰지 않는 것 — Raw data(live_raw/*.bin)는 남기지 않는다(하루 수 GB, C 드라이브가 모자람). 충전 유지가 읽는 잔량 파일도 쓰지 않는다
+(회차 밖 충전 동작을 바꾸지 않으려고). 장비(플러그 · LabSat · 드라이브)에 명령을 보내지 않는다.
+
+쓰기(장비 venv, cell-bench 폴더에서):  python -X utf8 tools/live_keeper.py [--layout Y] [--every 5]
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from cellbench import proc  # noqa: E402
+from cellbench.cells import PortBusy  # noqa: E402
+from cellbench.config import Config  # noqa: E402
+from cellbench.control import write_json_atomic  # noqa: E402
+from motionbench import charge, qc_live  # noqa: E402
+from motionbench.live_tap import LiveTap  # noqa: E402
+
+WATCH = "watch"          # 회차 밖 실시간 보기 — 결과판이 '회차 밖'으로 그린다
+
+
+def log(msg: str) -> None:
+    proc.console(f"{time.strftime('%H:%M:%S')} {msg}")
+
+
+def lock_held(path: Path) -> bool:
+    """다른 프로그램이 이 잠금(cellbench.proc.acquire_lock)을 쥐고 있나 — 쥐지 않고 읽기만 해서 본다."""
+    try:
+        with open(path, "rb") as f:
+            f.read(1)
+        return False
+    except PermissionError:
+        return True
+    except OSError:               # 파일 없음 등 — 아무도 쥐지 않았다
+        return False
+
+
+def watch_frame(qc: qc_live.QcLive, now: float) -> dict:
+    """QcLive 한 장을 '회차 밖'으로 바꾼다 — 단계 키만 watch, 나머지 칸(셀 · 배치 · 배치 밖 셀)은 그대로."""
+    fr = qc.frame(now)
+    fr["step"] = {**fr["step"], "key": WATCH, "index": None}
+    fr["test"] = None
+    fr["watch"] = True
+    return fr
+
+
+class Keeper:
+    def __init__(self, layout: str, every: float, lock: Path = charge.LOOP_LOCK, qc_file: Path = qc_live.QC_FILE,
+                 make_tap=None) -> None:
+        self.layout, self.every, self.lock, self.qc_file = layout, every, lock, qc_file
+        self.make_tap = make_tap or (lambda qc: LiveTap(Config(), Path(os.devnull), qc))
+        self.tap = None
+        self.qc = None
+        self.next_try = 0.0
+        self.next_write = 0.0
+        self.busy_said = False
+
+    def _release(self, why: str) -> None:
+        if self.tap is not None:
+            self.tap.stop()
+            self.tap.done.wait(3)
+            self.tap = None
+            log(f"포트를 놓음 — {why}")
+
+    def step(self, now: float | None = None) -> str:
+        """한 번 돌기. 돌려주는 값: 'yield'(실행기에 양보) · 'hold'(쥐고 씀) · 'busy'(다른 프로그램이 포트) · 'idle'."""
+        now = time.time() if now is None else now
+        if lock_held(self.lock):
+            self._release("수집 실행기 잠금이 걸림(회차 시작)")
+            self.next_try = 0.0
+            return "yield"
+        if self.tap is not None and self.tap.done.is_set():
+            self.tap = None
+            log("수신이 멈춤 — 다시 쥔다")
+        if self.tap is None:
+            if now < self.next_try:
+                return "busy"
+            try:
+                self.qc = qc_live.QcLive(qc_live.layout(self.layout), now, set_name=self.layout.split("-")[0],
+                                         layout_name=self.layout)
+                self.tap = self.make_tap(self.qc)
+            except PortBusy as e:
+                if not self.busy_said:
+                    log(f"포트를 못 쥠 — 5초마다 다시 시도: {e}")
+                    self.busy_said = True
+                self.next_try = now + 5
+                return "busy"
+            self.tap.start()
+            self.busy_said = False
+            self.next_write = now + 2                  # 셀이 몇 개 들어온 뒤 첫 장
+            log("포트를 쥠 — 회차 밖 실시간 보기 시작")
+        if now >= self.next_write:
+            try:
+                write_json_atomic(self.qc_file, watch_frame(self.qc, now))
+            except (OSError, ValueError) as e:
+                log(f"qc_now 쓰기 실패 — {e}")
+            self.next_write = now + self.every
+        return "hold"
+
+    def close(self) -> None:
+        held = self.tap is not None
+        self._release("기록기 끝")
+        if held:
+            try:
+                write_json_atomic(self.qc_file, qc_live.idle(time.time()))
+            except OSError:
+                pass
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--layout", default="Y", help="배치 이름(motionbench/dock_layout.json) — 셀 자리 표시에 쓴다")
+    ap.add_argument("--every", type=float, default=5.0, help="qc_now 쓰는 간격 초(기본 5 — 클라우드 쓰기 간격)")
+    a = ap.parse_args()
+    proc.safe_stdio()
+    k = Keeper(a.layout, a.every)
+    log(f"늘 켜진 기록기 시작 · 잠금 {k.lock} · qc_now {k.qc_file} · {a.every:g}초마다")
+    try:
+        while True:
+            try:
+                k.step()
+            except Exception as e:                     # noqa: BLE001 — 기록기는 무엇이 나도 살아 있어야 한다
+                log(f"오류 — 포트를 놓고 5초 뒤 다시: {type(e).__name__}: {e}")
+                k._release("오류")
+                k.next_try = time.time() + 5
+            time.sleep(0.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        k.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

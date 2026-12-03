@@ -58,6 +58,21 @@ class LiveTap(LiveListener):
         super()._handle(d, ip, now)
 
 
+PORT_WAIT_S = 15.0     # 늘 켜진 기록기(tools/live_keeper.py)가 수집 잠금을 보고 포트를 놓는 데 1초 안팎 — 넉넉히 기다린다
+
+
+def open_tap(make, wait_s: float = PORT_WAIT_S, every: float = 0.5, sleep=time.sleep, clock=time.monotonic):
+    """make() 가 PortBusy 면 wait_s 까지 every 초마다 다시 시도한다. 그래도 바쁘면 마지막 PortBusy 를 그대로 낸다."""
+    end = clock() + wait_s
+    while True:
+        try:
+            return make()
+        except PortBusy:
+            if clock() >= end:
+                raise
+            sleep(every)
+
+
 def read_raw(path) -> list[tuple[float, bytes]]:
     """live_raw 파일 → [(수신 시각 t_wall, 데이터그램)]. 쓰다 끊긴 마지막 레코드는 버린다."""
     b, out, i = Path(path).read_bytes(), [], 0
@@ -97,7 +112,7 @@ def main() -> int:
         ref = qc_live.rail_ref() if args.qc_now else (None, None)
         if mtap:
             mtap.start()
-        tap = LiveTap(Config(), path, qc)
+        tap = open_tap(lambda: LiveTap(Config(), path, qc))
     except PortBusy as e:
         proc.console(str(e))
         return 1

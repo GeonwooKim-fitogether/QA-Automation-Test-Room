@@ -159,11 +159,10 @@ class QcLive:
         g = parse_gps(d)
         if g is None:
             return
-        if g.serial not in self.dock:
-            with self._lock:
-                self.stray[g.serial] = now
-            return
         with self._lock:
+            if g.serial not in self.dock:
+                self.stray[g.serial] = now               # 배치표 밖 셀(10781 등) — 번호와 함께 값도 싣는다(사용자 12-03 '모든 셀')
+                self.times.setdefault(g.serial, deque(maxlen=64))
             self._feed(g, d[52], now)
 
     def _feed(self, g, battery: int, now: float) -> None:
@@ -179,7 +178,7 @@ class QcLive:
         c = self.last.get(s)
         out = {"age_s": None, "packets_10s": sum(1 for t in self.times[s] if now - t <= 10), "fix": None, "cn0": None, "sats": None,
                "sog_raw": None, "sog_err": None, "pos_err_m": None, "moving": None, "clock_dev_ms": None, "battery": None,
-               "fix_age_s": None, "dock": self.dock[s]}
+               "fix_age_s": None, "dock": self.dock.get(s)}
         if c:
             fixed = s in self.fix_t
             out.update({"age_s": round(now - c["t"], 1), "fix": c["fix"], "cn0": c["cn0"], "sats": c["sats"],
@@ -196,8 +195,8 @@ class QcLive:
                 "v_mm_s": motor["v_mm_s"], "a_mm_s2": None if self.rail else 0.0,
                 "scene_now": None, "band_kmh": None, "scene_step": "still"}
         with self._lock:
-            cells = {str(s): self._cell(s, now) for s in self.serials}
             stray = sorted(s for s, t in self.stray.items() if now - t <= 10)
+            cells = {str(s): self._cell(s, now) for s in [*self.serials, *stray]}
         return {"source": SOURCE, "t": round(now, 3), "stamp": time.strftime("%Y%m%d-%H%M%S", time.localtime(self.started)),
                 "conditions": self.cond, "test": self.test, "part": self._board_part, "step": step, "motor": motor,
                 "cells": cells, "grid": self.grid, "stray_cells": stray}
