@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import socket
-import tempfile
 import struct
 import threading
 import time
@@ -21,6 +20,7 @@ from typing import Callable, NamedTuple
 
 from . import protocol as P
 from .config import Config
+from .control import live_dir
 
 # 주소-시리얼 대응을 '지금 것'으로 믿는 시간 창(초) — identity_problem 의 ③·④. 운영하며 고쳐야 하면 config 로 옮길 후보.
 # 이 확인을 끄는 스위치는 일부러 두지 않는다. 막는 사고(다른 셀의 데이터를 이 시리얼 이름으로 받아 지움)는 되살릴 수 없고
@@ -66,8 +66,9 @@ class PortBusy(RuntimeError):
 
 LIVE_BIND_WAIT_S = 15.0   # 늘 켜진 기록기(tools/live_keeper.py)가 포트를 놓는 데 1초 안팎 — 넉넉히 기다린다
 # 포트를 달라는 표지 — 기다리며 포트를 여는 쪽이 PortBusy 를 처음 만나면 남긴다. 늘 켜진 기록기가 이것을 보고 포트를 놓는다
-# (잠금을 쥐지 않고 포트를 여는 실행기도 고치지 않고 넘겨받게, QA 반려 12-03). 같은 사용자의 임시 폴더라 모든 체크아웃이 같은 파일을 본다
-PORT_REQUEST = Path(tempfile.gettempdir()) / "cellbench_live_port_request"
+# (잠금을 쥐지 않고 포트를 여는 실행기도 고치지 않고 넘겨받게, QA 반려 12-03). qc_now.json 과 같은 실시간 폴더(live_dir —
+# LOCALAPPDATA 아래, 체크아웃 · TMPDIR 과 무관)라 모든 체크아웃이 같은 파일을 본다(Red 참고 12-03)
+PORT_REQUEST = live_dir() / "port_request"
 
 
 def bind_live_udp(port: int, wait: float = 0.0, every: float = 0.5, sleep=time.sleep, clock=time.monotonic) -> socket.socket:
@@ -94,6 +95,7 @@ def bind_live_udp(port: int, wait: float = 0.0, every: float = 0.5, sleep=time.s
                 if not asked:
                     asked = True
                     try:
+                        PORT_REQUEST.parent.mkdir(parents=True, exist_ok=True)
                         PORT_REQUEST.write_text(f"{os.getpid()} {time.time():.3f}", encoding="utf-8")
                     except OSError:
                         pass
