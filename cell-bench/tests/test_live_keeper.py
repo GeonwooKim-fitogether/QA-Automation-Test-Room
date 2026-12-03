@@ -60,7 +60,7 @@ def test_keeper_yields_on_lock_and_takes_back(tmp_path, monkeypatch):
     assert fr["cells"]["10781"]["cn0"] == 25 and fr["cells"]["10781"]["dock"] is None and fr["cells"]["10677"]["cn0"] == 38
     assert "layout_source" not in fr["conditions"]                    # 자리를 주장하지 않는다(--claim-layout 없음)
     monkeypatch.setattr(K, "lock_held", lambda p: True)               # 회차 시작
-    assert k.step(1003.0) == "yield" and taps[0].stopped and k.tap is None
+    assert k.step(1003.0) == "hold" and k.step(1003.2) == "yield" and taps[0].stopped and k.tap is None   # 두 번 이어 보여야
     monkeypatch.setattr(K, "lock_held", lambda p: False)              # 회차 끝
     assert k.step(1004.0) == "hold" and len(taps) == 2 and taps[1].started
 
@@ -119,13 +119,44 @@ def test_keeper_keeps_raw_and_prunes_only_its_own_files(tmp_path):
     assert not old_k.exists() and old_run.exists() and new_k.exists()   # 실행기 파일은 지우지 않는다
 
 
-def test_qc_live_carries_stray_cell_values():
+def test_qc_live_keeps_cells_to_the_layout_and_carries_stray_values_apart():
+    """실행기가 세는 cells 는 배치 셀 그대로(Red 12-03 ①), 배치 밖 셀 값은 stray_values 에만 — 화면 · 기록기 파일만 읽는다."""
     qc = qc_live.QcLive(qc_live.layout("Y"), 0.0)
     qc.feed(pkt(10781, 25, 3), 1.0)
     fr = qc.frame(2.0)
-    assert fr["stray_cells"] == [10781]
-    assert fr["cells"]["10781"]["cn0"] == 25 and fr["cells"]["10781"]["sats"] == 3 and fr["cells"]["10781"]["dock"] is None
-    assert len([s for s in fr["cells"] if s != "10781"]) == 24        # 배치표 셀은 그대로 24대
+    assert fr["stray_cells"] == [10781] and "10781" not in fr["cells"] and len(fr["cells"]) == 24
+    assert fr["stray_values"]["10781"]["cn0"] == 25 and fr["stray_values"]["10781"]["sats"] == 3
+    assert K.watch_frame(qc, 2.0)["cells"]["10781"]["dock"] is None          # 기록기 파일에는 더한다
+
+
+def test_live_source_prefers_a_running_test_then_the_keeper(tmp_path):
+    from cellbench.control import live_source
+    qc, w = tmp_path / "qc_now.json", tmp_path / "watch_now.json"
+    assert live_source(tmp_path) == qc                                   # 둘 다 없음 — 예전대로
+    w.write_text("{}", encoding="utf-8")
+    assert live_source(tmp_path) == w                                    # 시험 없음 · 기록기 살아 있음
+    qc.write_text(json.dumps({"step": {"key": "idle", "index": None}}), encoding="utf-8")
+    assert live_source(tmp_path) == w                                    # 실행기가 끝나며 idle 을 남겨도
+    qc.write_text(json.dumps({"step": {"key": "A0", "index": 0}}), encoding="utf-8")
+    assert live_source(tmp_path) == qc                                   # 시험 중이면 늘 qc_now
+    qc.write_text(json.dumps({"step": {"key": "idle", "index": None}}), encoding="utf-8")
+    import os
+    os.utime(w, (1, 1))
+    assert live_source(tmp_path) == qc                                   # 기록기 파일이 30초 넘게 묵으면 쓰지 않는다
+
+
+def test_keeper_ignores_a_one_tick_lock_and_removes_its_file_on_yield(tmp_path, monkeypatch):
+    qf = tmp_path / "watch_now.json"
+    taps = []
+    k = K.Keeper("Y", 5.0, lock=tmp_path / "l", qc_file=qf, request=tmp_path / "req",
+                 make_tap=lambda qc: taps.append(FakeTap(qc)) or taps[-1])
+    assert k.step(1000.0) == "hold" and k.step(1002.5) == "hold" and qf.exists()
+    seq = iter([True, False])                                            # 충전 유지가 한 틱만 쥠
+    monkeypatch.setattr(K, "lock_held", lambda p: next(seq, False))
+    assert k.step(1002.7) == "hold" and k.step(1002.9) == "hold" and not taps[0].stopped
+    monkeypatch.setattr(K, "lock_held", lambda p: True)                  # 회차 — 두 번 이어 보임
+    assert k.step(1003.0) == "hold" and k.step(1003.2) == "yield" and taps[0].stopped and not qf.exists()
+
 
 
 def test_keeper_frees_space_from_oldest_keep_files(tmp_path):

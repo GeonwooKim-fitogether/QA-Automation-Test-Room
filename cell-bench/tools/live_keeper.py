@@ -1,12 +1,16 @@
-"""늘 켜진 기록기 — 회차가 없을 때 셀 라이브(UDP 60222)를 쥐고, 모든 셀의 실시간 요약을 qc_now.json 에 5초마다 쓴다.
+"""늘 켜진 기록기 — 회차가 없을 때 셀 라이브(UDP 60222)를 쥐고, 모든 셀의 실시간 요약을 watch_now.json 에 5초마다 쓴다.
 
-결과판 서버(serve_board.py)는 qc_now.json 이 바뀔 때만 클라우드 표 rail_now 를 덮어쓰므로, 이 기록기가 쓰는 5초가 곧
-클라우드 결과판 '레일 시험 > 실시간'의 회차 밖 갱신 간격이다. 회차 중에는 실행기의 live_tap 이 1초마다 쓰고 결과판이 2초마다 올린다.
+qc_now.json 에는 쓰지 않는다 — 실행기(셀 세기 · 위치 잡기 기다림) · 충전 유지(시험 중 판단) · 백업(시험 중이면 건너뜀)이 그 파일을
+'시험 중'으로 읽기 때문이다(Red 12-03). watch_now.json 은 결과판 서버만 읽는다: qc_now.json 이 없거나 시험 없음(idle)일 때
+그 대신 watch_now.json 을 클라우드 표 rail_now 에 올리고(cellbench/rail_cloud.py), /api/qc_now 도 같이 돌려준다(serve_board.py).
+그래서 이 기록기가 쓰는 5초가 클라우드 결과판 '레일 시험 > 실시간'의 회차 밖 갱신 간격이다.
+회차 중에는 실행기의 live_tap 이 qc_now.json 을 1초마다 쓰고 결과판이 2초마다 올린다.
 
 포트 넘기기 — 실행기(qc_round · RF 탐색 · GNSS-정지)는 시작할 때 수집 실행기 잠금(data/qc_loop.lock)을 먼저 쥔다.
 - 이 기록기는 0.2초마다 그 잠금 파일의 첫 바이트를 '읽기만' 한다. Windows 에서 잠긴 바이트는 읽기가 PermissionError 로 실패한다.
   잠금을 쥐었다 놓는 방식은 실행기와 같은 순간에 겹치면 실행기가 '잠금을 다른 프로그램이 쥐고 있다'로 멈추므로 쓰지 않는다.
-- 잠금이 걸리면 1초 안에 포트를 놓고 qc_now 쓰기를 멈춘다(실행기의 live_tap 이 이어 쓴다). 풀리면 다시 쥔다.
+- 잠금이 두 번 이어 보이면(0.2초 간격 — 충전 유지가 틱마다 잠깐 쥐었다 놓는 것은 넘긴다) 포트를 놓고 watch_now.json 을 지운다.
+  풀리면 다시 쥔다.
 - 잠금 없이 포트를 여는 실행기(run_common 의 storage_ready · rail_cells · attn_sweep 등)는 cellbench/cells.py 의 bind_live_udp 가
   막히는 순간 '포트를 달라'는 표지(PORT_REQUEST)를 남기고 15초까지 다시 시도한다. 기록기는 0.2초마다 표지를 보고, 새 표지면
   바로 포트를 놓은 뒤 YIELD_S(60초) 동안 다시 쥐지 않는다 — 실행기가 포트를 열고 닫기를 되풀이해도 그 사이에 끼지 않게.
@@ -41,7 +45,8 @@ WATCH = "watch"          # 회차 밖 실시간 보기 — 결과판이 '회차 
 SUFFIX = "_keep"         # 이 기록기가 쓴 Raw data 파일 이름 꼬리 — 지울 때 이것만 지운다
 ROTATE_S = 3600.0
 YIELD_S = 60.0           # 표지를 받고 포트를 놓은 뒤 다시 쥐지 않는 시간(새 표지마다 다시 센다)
-MIN_FREE_GB = 20.0       # tools/archive_raw.py ensure_space(min_gb=20) 과 같은 바닥
+MIN_FREE_GB = 20.0
+WATCH_FILE = qc_live.QC_FILE.with_name("watch_now.json")   # qc_now.json 옆 — 결과판 서버만 읽는다       # tools/archive_raw.py ensure_space(min_gb=20) 과 같은 바닥
 
 
 def log(msg: str) -> None:
@@ -61,8 +66,10 @@ def lock_held(path: Path) -> bool:
 
 
 def watch_frame(qc: qc_live.QcLive, now: float, layout_claim: str | None = None) -> dict:
-    """QcLive 한 장을 '회차 밖'으로 바꾼다 — 단계 키만 watch, 나머지 칸(셀 · 배치 · 배치 밖 셀)은 그대로."""
+    """QcLive 한 장을 '회차 밖'으로 바꾼다 — 단계 키만 watch. 배치 밖 셀 값(stray_values)도 cells 에 더한다(이 파일은 화면만 읽음)."""
     fr = qc.frame(now)
+    for s, x in (fr.get("stray_values") or {}).items():
+        fr["cells"].setdefault(s, {**x, "dock": None})
     fr["step"] = {**fr["step"], "key": WATCH, "index": None}
     fr["test"] = None
     fr["watch"] = True
@@ -72,10 +79,11 @@ def watch_frame(qc: qc_live.QcLive, now: float, layout_claim: str | None = None)
 
 
 class Keeper:
-    def __init__(self, layout: str, every: float, lock: Path = charge.LOOP_LOCK, qc_file: Path = qc_live.QC_FILE,
+    def __init__(self, layout: str, every: float, lock: Path = charge.LOOP_LOCK, qc_file: Path = None,
                  make_tap=None, claim: bool = False, raw: Path = RAW, keep_hours: float = 24.0,
                  request: Path = PORT_REQUEST) -> None:
-        self.layout, self.every, self.lock, self.qc_file = layout, every, lock, qc_file
+        self.layout, self.every, self.lock, self.qc_file = layout, every, lock, qc_file or WATCH_FILE
+        self.lock_seen = 0
         self.raw, self.keep_hours = raw, keep_hours
         # bind_wait=0 — 이 기록기는 포트를 기다리지 않는다(기다리는 동안 수집 잠금을 못 보면 실행기를 막는다)
         self.make_tap = make_tap or (lambda qc: LiveTap(Config(), self._raw_path(), qc, bind_wait=0))
@@ -126,14 +134,22 @@ class Keeper:
             self.tap.done.wait(3)
             self.tap = None
             log(f"포트를 놓음 — {why}")
+        try:
+            self.qc_file.unlink()                      # 회차 밖 값이 회차 중 화면에 남지 않게
+        except OSError:
+            pass
 
     def step(self, now: float | None = None) -> str:
         """한 번 돌기. 돌려주는 값: 'yield'(실행기에 양보) · 'hold'(쥐고 씀) · 'busy'(다른 프로그램이 포트) · 'idle'."""
         now = time.time() if now is None else now
         if lock_held(self.lock):
-            self._release("수집 실행기 잠금이 걸림(회차 시작)")
-            self.next_try = 0.0
-            return "yield"
+            self.lock_seen += 1
+            if self.lock_seen >= 2 or self.tap is None:  # 한 번만 보이면 충전 유지의 잠깐 쥐기일 수 있다
+                self._release("수집 실행기 잠금이 걸림(회차 시작)")
+                self.next_try = 0.0
+                return "yield"
+            return "hold"
+        self.lock_seen = 0
         m = self._req_mtime()
         if m > self.req_seen:                              # 다른 프로그램이 포트를 청함
             self.req_seen = m
@@ -172,18 +188,12 @@ class Keeper:
             try:
                 write_json_atomic(self.qc_file, watch_frame(self.qc, now, self.layout if self.claim else None))
             except (OSError, ValueError) as e:
-                log(f"qc_now 쓰기 실패 — {e}")
+                log(f"watch_now 쓰기 실패 — {e}")
             self.next_write = now + self.every
         return "hold"
 
     def close(self) -> None:
-        held = self.tap is not None
         self._release("기록기 끝")
-        if held:
-            try:
-                write_json_atomic(self.qc_file, qc_live.idle(time.time()))
-            except OSError:
-                pass
 
 
 def main() -> int:
@@ -192,11 +202,11 @@ def main() -> int:
     ap.add_argument("--claim-layout", action="store_true",
                     help="지금 독 배치가 --layout 과 같다고 화면에 알린다(칸 자리 그림을 그린다). 모르면 쓰지 않는다 — 화면은 번호 순 카드")
     ap.add_argument("--keep-hours", type=float, default=24.0, help="이 기록기의 Raw data(_keep.bin)를 남기는 시간(기본 24)")
-    ap.add_argument("--every", type=float, default=5.0, help="qc_now 쓰는 간격 초(기본 5 — 클라우드 쓰기 간격)")
+    ap.add_argument("--every", type=float, default=5.0, help="watch_now 쓰는 간격 초(기본 5 — 클라우드 쓰기 간격)")
     a = ap.parse_args()
     proc.safe_stdio()
     k = Keeper(a.layout, a.every, claim=a.claim_layout, keep_hours=a.keep_hours)
-    log(f"늘 켜진 기록기 시작 · 잠금 {k.lock} · qc_now {k.qc_file} · {a.every:g}초마다")
+    log(f"늘 켜진 기록기 시작 · 잠금 {k.lock} · {k.qc_file} · {a.every:g}초마다")
     try:
         while True:
             try:

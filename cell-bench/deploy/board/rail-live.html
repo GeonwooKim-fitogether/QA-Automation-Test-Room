@@ -429,6 +429,10 @@ function adaptNow(o){
       sog:nv?null:x.sog_raw,err:nv||(num(x.sog_err)&&Math.abs(x.sog_err)>=NOVAL_MIN)?null:x.sog_err,noval:nv,pos:x.pos_err_m,pk:x.packets_10s,clk:x.clock_dev_ms,
       dock:x.dock&&num(x.dock.col)&&num(x.dock.row)?{col:x.dock.col,row:x.dock.row}:null};
   }
+  // 배치 밖 셀의 값(qc_live stray_values) — 화면에만 더한다. 실행기는 cells(배치 셀)만 센다(Red 12-03)
+  for(const [s,x] of Object.entries(o.stray_values||{}))if(!cells[s]){const lost=!num(x.age_s)||x.age_s>STALE_S;
+    cells[s]={s,lost,age:x.age_s,fix:x.fix==null||x.fix===''?null:String(x.fix),moving:null,cn0:x.cn0,sats:x.sats,bat:num(x.battery)?x.battery:null,
+      sog:null,err:null,noval:false,pos:null,pk:null,clk:null,dock:null,stray:true};}
   // 배치표(grid)에는 있는데 cells 에 없는 셀 — 기록이 한 줄도 오지 않은 셀이다. 빈 자리로 두지 않고 '수신 끊김(기록 없음)'으로 센다
   if(Array.isArray(o.grid))o.grid.forEach(row=>(row||[]).forEach(x=>{if(x==null)return;const s=String(x);
     if(!cells[s])cells[s]={s,lost:true,nodata:true,age:null,fix:null,moving:null,cn0:null,sats:null,bat:null,sog:null,err:null,noval:false,pos:null,pk:null,clk:null,dock:null};}));

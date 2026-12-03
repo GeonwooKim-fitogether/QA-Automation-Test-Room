@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable
 
 from cellbench.cloud import _kr, _why
-from cellbench.control import live_dir
+from cellbench.control import live_dir, live_source
 
 EVERY_S = 60.0          # data/ 를 훑는 간격
 LIVE_EVERY_S = 2.0      # 실시간 값(qc_now.json)을 살피는 간격 — 바뀌었을 때만 rail_now 한 줄을 덮어쓴다
@@ -172,7 +172,7 @@ class RailCloud:
         if not self.enabled:
             return False
         with self._live_lock:
-            p = live_dir(self.data) / "qc_now.json"
+            p = live_source(live_dir(self.data))      # 시험이 없으면 늘 켜진 기록기의 watch_now.json(12-03)
             try:
                 mtime = p.stat().st_mtime
             except OSError:
