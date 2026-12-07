@@ -118,8 +118,10 @@ def test_cells_without_live_data_are_only_written_down(cells):
     assert "앞에서 지우지 못한 셀 [10694]" in line and "가득 차(약 243 MB)" in line and "빨간불" in line and "껐다 켜" in line
 
 
-def test_the_firmware_that_does_not_delete_is_not_extracted_again_and_does_not_stop(cells):
-    """10677(지우기에 응답하지 않는 펌웨어)은 받아도 남는다 — 시험마다 같은 기록을 다시 받지 않고 경고만 적는다."""
+def test_the_firmware_that_does_not_delete_is_not_extracted_again_and_does_not_stop(cells, monkeypatch):
+    """지우기에 응답하지 않는 펌웨어(NO_DELETE)는 받아도 남는다 — 시험마다 같은 기록을 다시 받지 않고 경고만 적는다.
+    10677 은 12-03 에 지워져 목록에서 뺐으므로, 장치 검사는 목록을 직접 채워 본다."""
+    monkeypatch.setattr(RC, "NO_DELETE", {10677})
     set_up, seen = cells
     set_up({10677: 130.0, 10680: 12.0})
     doc = Q.storage_ready("Y", say_to(seen))
