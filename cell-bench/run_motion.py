@@ -31,7 +31,8 @@ from pathlib import Path
 
 from cellbench import proc
 from cellbench.control import write_json_atomic
-from motionbench import axis, charge, drive_lock, ecat, m2, rail, rt, safety
+from motionbench import axis, charge, drive_lock, ecat, labsat, m2, move_list, rail, rt, safety
+from motionbench import depart as depart_mod
 from motionbench import motion_record as rec
 
 ROOT = Path(__file__).resolve().parent
@@ -51,6 +52,9 @@ DONE_HOME = "home 다 됨"
 DONE_GOTO = "이동 다 됨"
 DONE_LONG = "오래 왕복 다 됨"
 DONE_LOW_BATT = "충전 기준으로 멈춤"   # long — 가장 낮은 셀이 charge.STOP_PCT 이하라 그 구간을 마치고 멈췄다 (정상 끝)
+DONE_STOP_FILE = "멈춤 파일로 멈춤"   # long — data/motion_stop 이 있어 서 있는 자리에서 정리하고 끝냄 (정상 끝, 총괄 12-08 ②)
+STOP_FILE = DATA / "motion_stop"      # 사람이 멈추고 싶을 때 만드는 빈 파일 — Ctrl+C 대신. 실행기는 지우지 않는다(밤 사슬도 이것을 보고 선다)
+END_FILE = DATA / "motion_end.json"   # 결과 JSON 을 쓴 뒤 덮어쓰는 끝 표지 — night_step 이 짧은 주기로 읽어 과부하를 바로 읽는다(총괄 12-08 ④)
 BATT_LOW = charge.rail_low      # 레일 독 셀의 가장 낮은 % — 시험이 가짜로 바꿔 끼운다
 PLUG_SET = charge.plug_set      # 레일 독 플러그 켜기 · 끄기 — 모터 어댑터를 열기 전과 닫은 뒤에만 부른다
 MODES = ("move", "hold", "slow", "m3", "touch", "home", "goto", "long")
@@ -81,7 +85,7 @@ def _now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def move(m, info: dict, mode: str = "move", hold_s: float = 120.0, mm_s: float = 2.0) -> str:
+def move(m, info: dict, mode: str = "move", hold_s: float = 120.0, mm_s: float = 2.0, depart: dict | None = None) -> str:
     """입회 하 Profile Position 이동 — 끝난 이유를 돌려준다.
     move · m3: 시작점 기준 왕복(move 는 마지막 왕복 도중 Quick stop 시험). hold · slow: 왕복 1번에 Enter 기다림(_attended).
     touch: 끝 터치(진단). home: 레일 양 끝 잡기. goto: 왼쪽 끝에서 잰 절대 위치로. long: A ↔ B 를 정한 시간 동안 왕복.
@@ -95,7 +99,7 @@ def move(m, info: dict, mode: str = "move", hold_s: float = 120.0, mm_s: float =
     elif mode == "goto":
         a, why = _load(APPROVAL_GOTO, rail.goto_approval_problem)
     elif mode == "long":
-        a, why = _load(APPROVAL_LONG, rail.long_approval_problem)
+        a, why = _load(APPROVAL_LONG, lambda x: rail.long_approval_problem(x) or move_list.moves_problem(x))
     else:
         a, why = safety.load_m3_approval(APPROVAL_M3, _m3_passed()) if mode == "m3" else safety.load_approval(APPROVAL)
     info["approval"] = a or why
@@ -154,11 +158,15 @@ def move(m, info: dict, mode: str = "move", hold_s: float = 120.0, mm_s: float =
     elif mode == "long":
         words = (f"왼쪽 끝에서 {a['a_from_left_mm']:g} mm ↔ {a['b_from_left_mm']:g} mm 왕복 · {a['vmax_mm_s']:g} mm/s · "
                  f"끝 멈춤 {a.get('dwell_s', 0):g}초 · {a['minutes']:g}분")
+        if a.get("moves"):           # 이동 목록 — A 에서 출발해 목록대로, 이동마다 속도 · 가속도를 바꾼다 (motionbench/move_list.py)
+            words = (f"왼쪽 끝에서 {a['a_from_left_mm']:g} mm 출발 · 이동 {len(a['moves'])}개 ({a['a_from_left_mm']:g} ~ "
+                     f"{a['b_from_left_mm']:g} mm 안) · 최고 {a['vmax_mm_s']:g} mm/s · 예상 {move_list.estimate_s(a) / 60:.1f}분")
     else:
         words = axis.first_move_words(doc, a["first_move_dir"], a["distance_mm"])
     info["axis"] = {"path": str(AXIS), **{f: doc[f] for f in ("viewpoint", "plus_direction", "home_side", "confirmed_by", "confirmed_at")},
                     "words": words}
-    proc.console(f"[PLAN] 방향: {words} — 반대로 가면 바로 Ctrl+C")
+    proc.console(f"[PLAN] 방향: {words} — 반대로 가면 바로 Ctrl+C"
+                 + (f" · 평소 멈춤은 멈춤 파일({STOP_FILE.name}) · 비상은 전원 스위치" if mode == "long" else ""))
     mwhy, deadline = safety.check_marker(MARKER, time.time())
     info["marker_start"] = {"valid": not mwhy, "why": mwhy, "deadline": rec.ts(deadline) if deadline else None}
     proc.console(f"{rec.ts()} 입회 표지 검사 — " + (f"무효: {mwhy}" if mwhy else f"유효 (마감 {rec.ts(deadline)})"))
@@ -169,9 +177,29 @@ def move(m, info: dict, mode: str = "move", hold_s: float = 120.0, mm_s: float =
                 "표지를 새로 만들고 다시 실행한다")
     if mode == "long":               # 충전 기준 1 (motionbench/charge.py) — 가장 낮은 셀이 30% 미만이면 시작하지 않고 충전부터
         low, n, bwhy = BATT_LOW()
-        info["batt_start"] = {"low_pct": low, "cells": n, "why": bwhy}
+        nc = charge.no_charge()      # 충전이 안 되는 자리 — 잔량 관문에서 뺐다(data/no_charge.json, 총괄 12-08 ③). 조건 메모 재료
+        info["batt_start"] = {"low_pct": low, "cells": n, "why": bwhy, "no_charge": {str(c): w for c, w in nc.items()}}
         why = charge.start_problem(low, bwhy)
-        proc.console(f"{rec.ts()} 셀 잔량 검사 — " + (why or f"가장 낮은 셀 {low}% ({n}대) · 시작"))
+        proc.console(f"{rec.ts()} 셀 잔량 검사 — " + (why or f"가장 낮은 셀 {low}% ({n}대) · 시작")
+                     + ("".join(f" · 뺌 {c}({w})" for c, w in nc.items()) if nc else ""))
+        if STOP_FILE.exists():       # 멈춤 파일이 남아 있으면 서보 온 전에 — 사람이 지워야 다시 돈다
+            return f"거부 — 멈춤 파일이 있다 ({STOP_FILE}) — 지운 뒤 다시"
+        if a.get("scene") and not a.get("moves"):   # 장면은 이동 목록 운전(run_moves)만 묶는다 — _long_run 으로 빠지면 확인 · 멈춤 파일이 소리 없이 꺼진다(Red A 12-08 조건 3)
+            return "거부 — 장면(scene)은 이동 목록(moves)과 함께만 — moves 없는 장면 승인은 받지 않는다"
+        if depart and not (a.get("scene") and a.get("moves")):
+            return "거부 — 출발 전 확인(--depart-expect)은 장면과 이동 목록이 둘 다 있는 운전(scene + moves)에서만"
+        st_utc = depart_mod.scene_start(a["scene"]["file"]) if a.get("scene") and a.get("moves") else None
+        if st_utc is not None and not depart:   # 늦음을 잴 수 있는 장면인데 확인이 없으면 레일 t0 가 재생 명령에 묶인 채 조용히 돈다(Red A 12-08 B2)
+            return (f"거부 — 장면 시작 시각이 있는 장면({a['scene']['file']}) + 이동 목록 운전은 출발 전 확인(--depart-expect)과 함께만 — "
+                    "빼면 장면 늦음을 재지 않고 레일 t0 가 재생 명령에 묶인다")
+        if depart:                       # 장면 늦음을 재려면 장면 시작 UTC 가 있어야 한다(총괄 12-08 채택 scene_lag_fix_1208.md)
+            if st_utc is None:
+                return (f"거부 — 출발 전 확인은 장면 시작 시각이 있어야 — data/scenes/{a['scene']['file']}/scene.json 의 start_utc 를 "
+                        "못 읽음(장면 늦음을 잴 수 없다)")
+            depart = {**depart, "scene_start": st_utc}
+            info["depart_args"] = {**info.get("depart_args", {}), "scene_start": st_utc}
+        if not a.get("moves"):           # 이동 목록이 없는 long 은 멈춤 파일을 보지 않는다 — 시작 때 화면에 알린다
+            proc.console(f"[PLAN] 이 운전은 이동 목록이 없어 멈춤 파일({STOP_FILE.name})을 보지 않는다 — 멈춤은 Ctrl+C · 비상은 전원 스위치")
         if why:
             if low is not None:
                 info["plug_start"] = PLUG_SET(True, proc.console)
@@ -187,7 +215,9 @@ def move(m, info: dict, mode: str = "move", hold_s: float = 120.0, mm_s: float =
     # 그 이하의 --mm-s(slow). 그래서 V 만 바뀌고, 0x6081 쓰기 · 정지 거리 검사 · 이동 시간 한도가 그 V 를 그대로 쓴다.
     V, A = round((mm_s if mode == "slow" else a["vmax_mm_s"]) * k), round(a["amax_mm_s2"] * k)
     sweep = a.get("speeds_mm_s") if mode == "long" else None   # 속도 계단 — 사전 검사는 가장 빠른 V 로, 움직이기는 가장 느린 것부터
-    V1 = round(sweep[0] * k) if sweep else V
+    mv = a.get("moves") if mode == "long" else None            # 이동 목록 — 드라이브에는 첫 이동의 속도 · 가속도를 먼저 쓴다
+    V1 = round(sweep[0] * k) if sweep else round(mv[0]["v_mm_s"] * k) if mv else V
+    A1 = round(mv[0]["a_mm_s2"] * k) if mv else A
     s = ax = cyc = log = limit0 = torque0 = qs0 = None
     opened, reason, rail_ok, need_home = False, None, False, False
     try:
@@ -230,8 +260,8 @@ def move(m, info: dict, mode: str = "move", hold_s: float = 120.0, mm_s: float =
         if touch or need_home:       # 미는 힘 상한 — 처음 값을 읽어 둔 뒤에만, 서보 온 전에 낮춘다 (끝에 닿을 수 있는 동작)
             torque0 = _torque_low(s, info, touch["torque_permil"] if touch else ha["torque_permil"])
             info["torque_low_before_servo_on"] = True
-        wr = {"0x6081:00": ecat.sdo_put(s, 0x6081, 0, "<I", V1), "0x6083:00": ecat.sdo_put(s, 0x6083, 0, "<I", A),
-              "0x6084:00": ecat.sdo_put(s, 0x6084, 0, "<I", A)}
+        wr = {"0x6081:00": ecat.sdo_put(s, 0x6081, 0, "<I", V1), "0x6083:00": ecat.sdo_put(s, 0x6083, 0, "<I", A1),
+              "0x6084:00": ecat.sdo_put(s, 0x6084, 0, "<I", A1)}
         if touch:                    # 끝 터치는 옛 방식 그대로 — 창을 쓰고 끝에 처음 값으로 되돌린다
             wr.update({"0x607D:01": ecat.sdo_put(s, 0x607D, 1, "<i", p0 - W), "0x607D:02": ecat.sdo_put(s, 0x607D, 2, "<i", p0 + W)})
         info["sdo_written"] = wr
@@ -284,8 +314,8 @@ def move(m, info: dict, mode: str = "move", hold_s: float = 120.0, mm_s: float =
                                            "0x6084:00": ecat.sdo_put(s, 0x6084, 0, "<I", Ah, release_gil=True)}
             rdoc = _home(ax, info["home"], ha, rdoc, Vh, Ah, a_qs)
             info["home"]["sdo_restored"] = {"0x6081:00": ecat.sdo_put(s, 0x6081, 0, "<I", V1, release_gil=True),
-                                            "0x6083:00": ecat.sdo_put(s, 0x6083, 0, "<I", A, release_gil=True),
-                                            "0x6084:00": ecat.sdo_put(s, 0x6084, 0, "<I", A, release_gil=True)}
+                                            "0x6083:00": ecat.sdo_put(s, 0x6083, 0, "<I", A1, release_gil=True),
+                                            "0x6084:00": ecat.sdo_put(s, 0x6084, 0, "<I", A1, release_gil=True)}
             ax.p0, ax.window = ax.last.pos, round(big * k)  # 창을 지금 자리 가운데로 — 레일 한계가 따로 막는다
             rdoc = {**rdoc, "enable_ms": info["servo_on"]["enable_ms"], "last_pos": ax.last.pos}
             write_json_atomic(RAIL, rdoc)                    # 레일 파일 먼저, 표시는 나중 — 중간에 죽어도 다음 실행이 home 으로 간다
@@ -312,12 +342,13 @@ def move(m, info: dict, mode: str = "move", hold_s: float = 120.0, mm_s: float =
             proc.console(f"{rec.ts()} {json.dumps(leg, ensure_ascii=False)}")
             raise _Done(DONE_GOTO)
         if not touch and start != ax.last.pos and abs(start - ax.last.pos) > 1000:   # 승인의 시작 위치로 먼저 간다
-            info["start"] = _long_move(ax, info, start, V1, A, a_qs)
+            info["start"] = _long_move(ax, info, start, V1, A1, a_qs)
             proc.console(f"{rec.ts()} [START] {json.dumps(info['start'], ensure_ascii=False)}")
             ax.p0, ax.window = start, W                      # 창을 새 시작점 가운데로 (위치가 시작점에 있으니 바로 걸리지 않는다)
         p0 = start
         if mode in ("move", "m3", "touch", "long"):          # hold · slow 는 _attended 의 [PLAN] 줄이 같은 말을 한다
-            proc.console(f"[PLAN] 방향: {info['axis']['words']} — 반대로 가면 바로 Ctrl+C")
+            proc.console(f"[PLAN] 방향: {info['axis']['words']} — 반대로 가면 바로 Ctrl+C"
+                         + (f" · 평소 멈춤은 멈춤 파일({STOP_FILE.name}) · 비상은 전원 스위치" if mode == "long" else ""))
         n = a["cycles"] if mode in ("move", "m3") else 0     # hold · slow 는 이 왕복 대신 아래 _attended 의 왕복 1번
         for c in range(1, n + 1):                            # Quick stop 시험은 M2(move) 마지막 왕복에만 — M3 는 왕복만
             for target, qs in ((p0 + D, abs(D) // 2 if c == n and mode == "move" else None), (p0, None)):
@@ -328,6 +359,17 @@ def move(m, info: dict, mode: str = "move", hold_s: float = 120.0, mm_s: float =
                     info["resume"] = m2.resume(ax, MARKER)     # Quick stop 시험 뒤 정상 복귀 — 창 안의 p0 로만
         if touch:
             reason = _touches(ax, info, touch, p0, D, V, A, a_qs)
+        elif mode == "long" and mv:
+            ax.p0, ax.window = (p0 + targets[-1]) // 2, W       # 창은 long 과 같다 — A · B 가운데 ± W (목표는 모두 A ~ B 안)
+            reason = move_list.run_moves(                     # 계획 시각표대로 — 늦으면 Abort('시각 무효 …')
+                ax, info, move_list.plan(a, rdoc, plus_is_left), lambda i, x: _u32_put(s, i, x), lambda i: _u32_get(s, i),
+                a_qs, MARKER, a["minutes"], batt_stop, rec.ts, proc.console,
+                t0_fn=(lambda: move_list.scene_t0(a["scene"], labsat.LabSat().play)) if a.get("scene") else None,
+                stop_fn=lambda: f"멈춤 파일 {STOP_FILE.name}" if STOP_FILE.exists() else None,
+                depart_fn=(lambda sc: depart_mod.Check(depart["expect"], depart["skip"], play_wall=sc["play_sent_wall"],
+                                                       scene_start=depart["scene_start"])) if depart else None,   # 별도 프로세스(QA 12-08 조건 1)
+                depart_lead_s=(depart or {}).get("lead_s", move_list.DEPART_LEAD_S))
+            reason = {move_list.DONE: DONE_LONG, move_list.STOPPED: DONE_STOP_FILE}.get(reason, DONE_LOW_BATT)
         elif mode == "long":
             steps = [(round(v * k), a["cycles_per_speed"]) for v in sweep] if sweep else None
             reason = _long_run(ax, info, p0, targets[-1], W, V, A, a_qs, a["minutes"], a.get("dwell_s", 0), steps,
@@ -479,6 +521,16 @@ def _long_run(ax, info: dict, a_pos: int, b_pos: int, W: int, V: int, A: int, a_
         ax.idle = idle
         lr["to"] = rec.ts()
     return DONE_LONG
+
+
+def _u32_put(s, index: int, value: int) -> int:
+    """이동 목록 — 0x6081(속도) · 0x6083 · 0x6084(가속 · 감속) 쓰기. 서보가 켜진 뒤라 GIL 을 놓고."""
+    return ecat.sdo_put(s, index, 0, "<I", value, release_gil=True)
+
+
+def _u32_get(s, index: int) -> int | None:
+    """쓴 값 되읽기 — move_list.run_moves 가 쓴 값과 대조한다."""
+    return ecat.sdo(s, index, 0, "<I", True)[0]
 
 
 def _mark(s, rdoc: dict) -> dict:
@@ -711,6 +763,9 @@ def _after(info: dict, ax, cyc) -> None:
     f = info.get("final")
     if "leg_now" in info:            # 이 이동이 끝나기 전에 멈췄다 — m2.move 가 돌려주지 못해 legs 에 없다
         info["interrupted_leg"] = {**info.pop("leg_now"), "last_pos": ax.last.pos if ax and ax.last else None}
+    if "_lag_in" in (info.get("moves") or {}):   # 이동 목록 시차 — 서보를 끄고 어댑터를 닫은 뒤에만 계산한다(QA 12-04 조건 ①)
+        _safely(info, "moves_lag", lambda: move_list.finish_lags(info, proc.console, rec.ts))
+        (info.get("moves") or {}).pop("_lag_in", None)
     c = info.get("ctrl_c")
     if c:                            # ④ 는 끝난 이유 Ctrl+C · 0x02 가 실제로 나감 · 정지 거리 ≤ 5 mm 셋 다여야 통과
         rows = ax.trace if ax else []
@@ -740,6 +795,21 @@ def _summary(info: dict, path) -> list[str]:
         return str(p) if p0 is None else f"{p} (시작점에서 {(p - p0) / k:+.3f} mm)"
 
     out = ["", f"[DONE] 끝난 이유: {info.get('exit')}", f"[DONE] 결과 파일 {path}"]
+    mv = info.get("moves")
+    if mv:                           # 이동 목록 — 시각 무효면 끝난 이유가 DONE_LONG 이어도 여기서 보인다(QA 12-04 참고)
+        ok = mv.get("valid")
+        out.append(f"[DONE] 이동 목록 {mv.get('done')}/{mv.get('n')} · 시차 최대 {mv.get('lag_max_s')}초 · "
+                   + ("시각 유효" if ok else f"시각 무효 — {mv.get('invalid')}" if ok is False else f"시차 못 셈({info.get('moves_lag')})"))
+        sc = mv.get("scene") or {}
+        if "lag_s" in sc:                # 장면 늦음 — 레일 t0 를 늦춘 값(결과 계산 shift = 장면 시작 − scene_zero_wall)
+            out.append(f"[DONE] 장면 늦음 {sc['lag_s']}초 · 셀 {sc['lag_n']} · 흩어짐 {sc['lag_spread_s']}초 — 레일 t0 를 늦춤 · "
+                       f"장면 0초 PC 시각 {sc['scene_zero_wall']}")
+        elif (mv.get("depart") or {}).get("scene_lag") is not None:
+            out.append(f"[DONE] 장면 늦음 받지 않음 — {mv['depart']['scene_lag']}")
+        elif sc and not mv.get("depart"):   # 출발 전 확인 없이 돈 장면 운전(scene.json 없는 장면) — Red A 12-08 B2 · 조건 7
+            out.append(f"[DONE] 장면 늦음 재지 않음 — 레일 t0 = 재생 명령 + {sc.get('offset_s')}초(이 운전으로 결과 계산 shift 를 정하지 않는다)")
+        if sc.get("clock_step_s"):
+            out.append("[DONE] PC 시계 차이(재생 때와 견줌) " + " · ".join(f"{k} {v:+.3f}초" for k, v in sc["clock_step_s"].items()))
     if info.get("legs"):
         out.append("[DONE] 이동 " + " · ".join(f"{g['target']} 까지 오차 {g.get('err_um', '-')} um" for g in info["legs"]))
     g = info.get("interrupted_leg")
@@ -821,6 +891,9 @@ def main() -> int:
     ap.add_argument("--minutes", type=float, default=10.0, help="monitor 시간 (기본 10분)")
     ap.add_argument("--hold-s", type=float, default=120.0, help=f"hold · slow — Enter 를 기다리는 최대 초 (기본 120, 상한 {m2.HOLD_MAX_S})")
     ap.add_argument("--mm-s", type=float, default=2.0, help="slow 속도 mm/s (기본 2 — 1 이상, 승인 vmax 이하)")
+    ap.add_argument("--depart-expect", type=int, help="long · 장면 운전 — 출발 전 확인(㉠): 장면으로 위치를 잡아야 할 셀 수. 없으면 확인 안 함")
+    ap.add_argument("--depart-skip", default="", help="출발 전 확인에서 뺄 셀 쉼표 목록 (독에 없는 셀 · 충전 안 되는 자리)")
+    ap.add_argument("--depart-lead-s", type=float, default=None, help="장면 t0 몇 초 전에 확인할지 (기본 move_list.DEPART_LEAD_S)")
     args = ap.parse_args()
     proc.safe_stdio()
     why = ecat.real_blocked()        # 시험이 띄운 자식이면 플러그 · 잠금 · 어댑터 어느 것도 건드리지 않고 끝낸다
@@ -855,7 +928,13 @@ def _main(args) -> int:
                        else f"motion_{args.mode}_{info['stamp']}.json" if args.mode in ("touch", "home", "goto", "long")
                        else f"motion_m2_{args.mode}_{info['stamp']}.json")
         try:
-            info["exit"] = move(m, info, args.mode, args.hold_s, args.mm_s)
+            dep = None
+            if args.depart_expect is not None:
+                dep = {"expect": args.depart_expect, "skip": {int(x) for x in args.depart_skip.split(",") if x.strip()}}
+                if args.depart_lead_s is not None:
+                    dep["lead_s"] = args.depart_lead_s
+                info["depart_args"] = {**dep, "skip": sorted(dep["skip"])}
+            info["exit"] = move(m, info, args.mode, args.hold_s, args.mm_s, dep)
         except BaseException as e:   # move 밖으로 샌 예외도 결과 파일에 남긴다
             info["exit"] = f"예외 {type(e).__name__}: {e}"
             raise
@@ -864,12 +943,18 @@ def _main(args) -> int:
             info["ended_at"] = rec.ts()
             old = _sigint(signal.SIG_IGN)    # 늦은 Ctrl+C 가 결과 파일 쓰기를 끊지 못하게
             write_json_atomic(path, info)
+            if args.mode == "long":          # 끝 표지 — 결과 JSON 을 쓴 뒤에. night_step 이 짧은 주기로 읽는다
+                try:
+                    write_json_atomic(END_FILE, {"t": time.time(), "ended_at": info["ended_at"], "stamp": info["stamp"],
+                                                 "path": str(path), "exit": info.get("exit")})
+                except OSError as e:
+                    proc.console(f"끝 표지 쓰기 실패 — {e}")
             if old is not None:
                 _sigint(old)
         proc.console(json.dumps(info, ensure_ascii=False, indent=1, default=str))
         for line in _summary(info, path):
             proc.console(line)
-        return 0 if info["exit"] in (DONE_M2, DONE_TOUCH, DONE_HOME, DONE_GOTO, DONE_LONG, DONE_LOW_BATT) else 1
+        return 0 if info["exit"] in (DONE_M2, DONE_TOUCH, DONE_HOME, DONE_GOTO, DONE_LONG, DONE_LOW_BATT, DONE_STOP_FILE) else 1
     try:
         ecat.open_adapter(m)
     except Exception as e:           # Npcap 권한 등 — 우회(관리자 권한 상승)하지 않고 그대로 기록하고 끝낸다

@@ -32,6 +32,7 @@ LIVE = live_dir(DATA)                         # 2초마다 다시 쓰는 실시�
 BATT_FILE = LIVE / "rail_batt.json"           # live_tap 이 쓰고 run_motion 이 읽는다
 LAYOUT = Path(__file__).resolve().parent / "dock_layout.json"
 LOCK = DATA / "motion.lock"                   # run_motion 의 잠금 — 쥘 수 있으면 모터가 돌지 않는다
+NO_CHARGE_FILE = DATA / "no_charge.json"      # 충전이 안 되는 자리 목록 — 잔량 관문(기준 1 · 2)에서 뺀다(총괄 12-08 ③). 사람이 고친다
 LOOP_LOCK = DATA / "qc_loop.lock"             # 하루 수집 실행기(tools/qc_loop.py)의 잠금 — 쥐고 있는 동안 플러그는 실행기가 다룬다
 
 START_MIN_PCT = 30       # 이 미만이면 시작하지 않는다
@@ -51,11 +52,22 @@ def rail_serials(path: Path = LAYOUT) -> set[int]:
 
 def snapshot(cells: dict, now: float) -> dict:
     """LiveListener.snapshot() 의 {셀: CellLive} → 파일에 쓸 모양."""
-    return {"t": now, "cells": {str(s): {"battery": c.battery, "t": c.t} for s, c in cells.items()}}
+    return {"t": now, "cells": {str(s): {"battery": c.battery, "t": c.t, "ip": c.ip} for s, c in cells.items()}}   # ip: 주소 깨우기(night_step)가 읽는다
 
 
-def lowest(doc: dict | None, serials: set[int], now: float) -> tuple[int | None, int, str | None]:
-    """잔량 파일 → (가장 낮은 셀 %, 읽힌 셀 수, 못 읽은 이유). 못 읽으면 % 는 None."""
+def no_charge(path: Path = NO_CHARGE_FILE) -> dict[int, str]:
+    """충전이 안 되는 자리의 셀 → 적을 글('2행 6열 포고 휨'). 파일이 없거나 못 읽으면 빈 목록 — 옛 동작 그대로.
+    파일 모양: {"seats": [{"seat": "2행 6열", "cell": 10690, "why": "포고 휨 · 충전 안 됨"}]}"""
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        return {int(x["cell"]): f"{x.get('seat', '')} {x.get('why', '')}".strip() for x in doc.get("seats", [])}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def lowest(doc: dict | None, serials: set[int], now: float, skip: set[int] | None = None) -> tuple[int | None, int, str | None]:
+    """잔량 파일 → (가장 낮은 셀 %, 읽힌 셀 수, 못 읽은 이유). 못 읽으면 % 는 None. skip(충전 안 되는 자리)은 세지 않는다."""
+    serials = serials - (skip or set())
     if not doc or not isinstance(doc.get("cells"), dict):
         return None, 0, f"잔량 파일이 없다 ({BATT_FILE.name}) — live_tap 을 먼저 켠다"
     if now - float(doc.get("t") or 0) > FILE_FRESH_S:
@@ -90,7 +102,7 @@ def read_batt(path: Path = BATT_FILE) -> dict | None:
 
 def rail_low(now: float | None = None) -> tuple[int | None, int, str | None]:
     """지금 레일 독 셀의 가장 낮은 % — 파일 하나 읽기라 구간 사이에 불러도 가볍다."""
-    return lowest(read_batt(), rail_serials(), time.time() if now is None else now)
+    return lowest(read_batt(), rail_serials(), time.time() if now is None else now, set(no_charge()))
 
 
 # ---------- 플러그 (모터가 돌지 않을 때만 부른다) ----------
