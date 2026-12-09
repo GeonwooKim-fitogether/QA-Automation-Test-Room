@@ -367,9 +367,12 @@ flowchart TD
   s6 --> lt["⑥ 신호등 판정 · health.compute<br/>차선별 불을 알림기에 넘김"]
   lt --> wr["⑦ supervisor.json · health.json 쓰기<br/>클라우드 bench_health 덮어쓰기"]
   wr --> sc["⑧ 10분마다 시험망 플러그 찾기 → plugs.json<br/>10분마다 OS 정보 → osinfo.json"]
+  sc --> pk["⑨ 1시간마다 tools/ftg_pack.py 를 창 없이 띄움<br/>끝난 사이클의 FTG → .bin.gz · 지금 · 바로 앞 사이클은 둠"]
 ```
 
-①~⑤는 판정 결과(Plan)가 요구할 때만 한다. 엔진이 정상이면 ④와 ⑥~⑧만 실제로 일을 한다.
+①~⑤는 판정 결과(Plan)가 요구할 때만 한다. 엔진이 정상이면 ④와 ⑥~⑨만 실제로 일을 한다.
+
+> **셀 기록 압축(⑨).** 셀 하나의 사이클 기록(FTG)은 약 22 MB 라 두 세트가 하루 약 4 GB 를 쌓고, 2026-12-08 남은 공간이 6.6 GB 까지 줄었다. 압축 도구는 원본을 `.bin.gz` 로 쓰고 다시 풀어 sha256 이 같을 때만 원본을 지운다(약 4분의 1). 추출 중이면 다음 실행으로 미루고, 스스로 하나만 돈다. 집계 도구(`gauge_from_ftg` · `fg_cycles`)는 `.bin.gz` 를 그대로 읽는다. 띄운 시각은 `supervisor.json` 의 `memo.ftg_pack_t`, 결과는 `data/ftg_pack.log`.
 
 > **판정과 손대는 일이 나뉘어 있다.** `engine_verdict` · `restart_plan` · `pause_state`는 순수 함수라 장비 없이 시험된다. 플러그 · 프로세스 · 네트워크를 실제로 만지는 일은 전부 `Deps` 묶음을 거치고, 실물 Deps는 `supervise.py`가 만든다. 감시자는 셀 라이브 포트를 열지 않는다(엔진과 다투지 않게).
 
@@ -718,7 +721,8 @@ flowchart TD
 | `discharge_####.csv` | 엔진 | 추이 분석 | 사이클마다 | 셀별 방전 속도 → 작동시간 환산 |
 | `fg_cycles.csv` | `tools/fg_cycles.py` · 결과판 서버의 `fg_follow.py`(10분마다 증분) | 추이 분석(로컬 · 클라우드는 `bench_fg_cycle`) | 사이클마다 · 증분 | 셀 · 사이클별 방전 용량 — 평균 방전 전류 · 방전 전하량 · Q70 · FullCap · 잔량 범위 · 평균 전압 · 방전 시간 |
 | `gauge.csv` | `tools/gauge_from_ftg.py`(사람이 돌림) · 결과판 서버의 `fg_follow.py`(10분마다 증분) | 추이 분석(로컬만) | 돌릴 때마다 · 증분 | 셀 · 사이클별 IC 학습 용량(FullCap) 중앙값 · 부팅 수 · 설계값 고정 여부 — 안정화 끝 측정과 IC 재학습 의심 |
-| `cells_####.csv` · `ftg/####/` | 엔진 | 사람 · 저장량 추정 | 추출마다 | 셀별 추출 결과 · 받은 파일 |
+| `cells_####.csv` · `ftg/####/` | 엔진 | 사람 · 저장량 추정 · IC 집계 | 추출마다 | 셀별 추출 결과 · 받은 파일(`ftg_<시리얼>_<시각>.bin` — 끝난 사이클은 감시자가 띄운 `tools/ftg_pack.py` 가 `.bin.gz` 로 줄인다) |
+| `ftg_pack.log` · `ftg_pack.lock` | `tools/ftg_pack.py`(감시자가 1시간마다) | 사람 | 줄인 것이 있을 때 | 줄인 사이클 폴더 · 크기 · 원본을 남긴 파일 / 하나만 돌기 잠금 |
 | `control.json` · `control_ack.json` | 결과판 서버 / 엔진 | 엔진 / 결과판 | 명령마다 | 원격 명령과 응답 |
 | `supervisor.json` · `supervisor.log` | 감시자 | 결과판 · 신호등 | 1분 | 점검 결과 · 플러그 지키기 상태 |
 | `health.json` | 감시자 | (클라우드로 올림) | 1분 | 신호등 판정 |
