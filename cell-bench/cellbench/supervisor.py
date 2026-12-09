@@ -20,7 +20,7 @@ supervisor_tick_s 마다 한 번 아래 순서로 점검한다.
   ⑦ data/supervisor.json 에 결과와 불(alerts) · Slack 연결 여부(slack), data/health.json 에 신호등 판정 (run_once 가 쓰고 클라우드에도 올린다)
   ⑧ plug_scan_every_s(10분)마다 시험망의 플러그를 찾아 data/plugs.json 에 둔다 — 결과판의 '미등록 감지'·세트 등록 화면의 재료.
      등록된 플러그에는 접속하지 않고(plug.discover_plugs), 실패해도 점검은 계속한다
-  ⑨ 1시간마다 tools/ftg_pack.py 를 창 없이 띄워 끝난 사이클의 셀 기록(FTG)을 .bin.gz 로 줄인다(약 4분의 1) — 2026-12-08 디스크가
+  ⑨ 1시간마다 tools/ftg_pack.py 를 창 없이 띄워 끝난 사이클의 셀 기록(FTG)을 .bin.xz 로 줄인다(약 18 %) — 2026-12-08 디스크가
      6.6 GB 까지 찼다. 도구가 스스로 하나만 돌고, 추출 중이면 다음 실행으로 미룬다. 띄운 시각은 memo.ftg_pack_t
 
 되살리지 않는 것 — 사람이 일부러 멈춘 엔진(stopped · interrupted · config_error — 설정 오류도 플러그는 켠다; done 은 auto_continue 가
@@ -534,7 +534,7 @@ class Deps:
     # 감시자 프로세스 안에서만 이어진다 — 재부팅하면 단조 시계가 처음부터 시작하므로 파일에 남기지 않는다
     mono: Callable[[], float] = time.monotonic
     beat_seen: dict | None = None
-    # 끝난 사이클의 FTG 를 .bin.gz 로 줄이는 도구를 창 없이 띄운다 → pid (⑨). None = 띄우지 않음(모의 · 검사)
+    # 끝난 사이클의 FTG 를 .bin.xz 로 줄이는 도구를 창 없이 띄운다 → pid (⑨). None = 띄우지 않음(모의 · 검사)
     pack_ftg: Callable[[], int] | None = None
 
 

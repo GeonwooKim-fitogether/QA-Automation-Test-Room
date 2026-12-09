@@ -1,6 +1,6 @@
 """FTG 압축(tools/ftg_pack.py)과 감시자가 그것을 1시간마다 띄우는 배선(supervisor.ftg_pack). 장비 · 프로세스에는 닿지 않는다."""
-import gzip
 import json
+import lzma
 import os
 import sys
 from dataclasses import replace
@@ -9,10 +9,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fg_cycles  # noqa: E402
 import ftg_pack  # noqa: E402
 import gauge_from_ftg  # noqa: E402
 from cellbench import supervisor as sup  # noqa: E402
 from cellbench.config import Config  # noqa: E402
+from test_fg_cycles import _ftg, st  # noqa: E402
+from test_ftglog import _learned  # noqa: E402
 from test_supervisor import T, World, eng, now_json, put  # noqa: E402
 
 
@@ -41,24 +44,25 @@ def test_packs_finished_cycles_and_keeps_current_and_previous(tmp_path):
     assert tot["folders"] == ["세트 1 0205", "세트 1 0206", "세트 1 0207"] and tot["files"] == 6 and not tot["failed"]
     for c in (205, 206, 207):
         for f in raw[c]:
-            gz = f.with_name(f.name + ".gz")
-            assert not f.exists() and gzip.decompress(gz.read_bytes()) == before[f][0]   # 원본과 똑같이 풀린다
-            assert gz.stat().st_mtime == before[f][1]                                     # 시각도 원본 그대로
+            xz = f.with_name(f.name + ".xz")
+            assert not f.exists() and lzma.decompress(xz.read_bytes()) == before[f][0]   # 원본과 똑같이 풀린다
+            assert xz.stat().st_mtime == before[f][1]                                     # 시각도 원본 그대로
     for c in (208, 209):                                                               # 지금 · 바로 앞 사이클은 그대로
-        assert all(f.exists() for f in raw[c]) and not list((tmp_path / "ftg" / f"{c:04d}").glob("*.gz"))
+        assert all(f.exists() for f in raw[c]) and not list((tmp_path / "ftg" / f"{c:04d}").glob("*.xz"))
     assert not list(tmp_path.rglob("*.tmp"))
 
 
-def test_compressed_folder_reads_the_same_in_gauge_tool(tmp_path):
-    """집계 도구가 줄이기 전과 같은 셀 목록을 읽는다(내용은 셀 기록 형식이 아니라 행은 비어도 실패 목록이 같아야 한다)."""
-    cycle_dir(tmp_path, 100)
+def test_both_ic_tools_count_the_same_after_packing(tmp_path):
+    """줄이기 전과 뒤에 두 집계 도구(IC 학습 용량 · 방전 용량)가 같은 값을 낸다 — 진짜 셀 기록 형식으로."""
+    d = tmp_path / "ftg" / "0100"
+    d.mkdir(parents=True)
+    (d / "ftg_11733_20261208_100000.bin").write_bytes(_learned(730))
+    _ftg(d / "ftg_11734_20261208_100000.bin", st(300))
     set_now(tmp_path, 105)
-    f0 = []
-    gauge_from_ftg.scan_cycle(100, tmp_path / "ftg" / "0100", None, f0)
-    ftg_pack.run(tmp_path, say=lambda m: None)
-    f1 = []
-    gauge_from_ftg.scan_cycle(100, tmp_path / "ftg" / "0100", None, f1)
-    assert f0 == f1 == []
+    before = (gauge_from_ftg.scan_cycle(100, d, None), fg_cycles.scan_cycle(100, d))
+    assert ftg_pack.run(tmp_path, say=lambda m: None)["files"] == 2 and not list(d.glob("*.bin"))
+    assert (gauge_from_ftg.scan_cycle(100, d, None), fg_cycles.scan_cycle(100, d)) == before
+    assert before[0] and before[1]
 
 
 def test_second_set_folder_and_pair_folder(tmp_path):
@@ -101,7 +105,7 @@ def test_mismatch_keeps_original(tmp_path, monkeypatch):
     monkeypatch.setattr(ftg_pack, "_sha_len", lambda fh: (b"different", 0))
     tot = ftg_pack.run(tmp_path, say=lambda m: None)
     assert tot["files"] == 0 and len(tot["failed"]) == 2 and all(f.exists() for f in fs)
-    assert not list(tmp_path.rglob("*.gz")) and not list(tmp_path.rglob("*.tmp"))
+    assert not list(tmp_path.rglob("*.xz")) and not list(tmp_path.rglob("*.tmp"))
 
 
 def test_original_in_use_keeps_both_then_next_run_finishes(tmp_path, monkeypatch):
@@ -112,7 +116,7 @@ def test_original_in_use_keeps_both_then_next_run_finishes(tmp_path, monkeypatch
     monkeypatch.setattr(Path, "unlink", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("in use"))
                         if self.suffix == ".bin" else real_unlink(self, *a, **k))
     tot = ftg_pack.run(tmp_path, say=lambda m: None)
-    assert tot["files"] == 0 and all(f.exists() and f.with_name(f.name + ".gz").exists() for f in fs)
+    assert tot["files"] == 0 and all(f.exists() and f.with_name(f.name + ".xz").exists() for f in fs)
     monkeypatch.setattr(Path, "unlink", real_unlink)
     tot = ftg_pack.run(tmp_path, say=lambda m: None)                                   # 다음 실행이 원본을 지운다
     assert tot["files"] == 2 and not any(f.exists() for f in fs)
@@ -123,7 +127,7 @@ def test_dry_run_changes_nothing(tmp_path):
     set_now(tmp_path, 105)
     lines = []
     ftg_pack.run(tmp_path, dry=True, say=lines.append)
-    assert lines and all(f.exists() for f in fs) and not list(tmp_path.rglob("*.gz"))
+    assert lines and all(f.exists() for f in fs) and not list(tmp_path.rglob("*.xz"))
 
 
 def test_main_logs_only_when_something_was_packed(tmp_path):
