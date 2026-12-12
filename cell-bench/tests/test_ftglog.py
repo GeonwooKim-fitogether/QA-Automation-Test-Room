@@ -218,6 +218,21 @@ def test_tool_reads_gzipped_archive(tmp_path):
     assert [(r["serial"], r["fullcap_med"]) for r in rows] == [(11733, 730.0), (11734, 740.0)]
 
 
+def test_tool_reads_xz_archive_and_falls_back_across_forms(tmp_path):
+    """tools/ftg_pack.py 가 쓰는 .bin.xz 도 읽는다. 잘린 .xz 만 있으면 그 셀만 건너뛰고, 깨진 형식과 성한 형식이 함께 있으면 성한 쪽이 읽힌다."""
+    import gzip
+    import lzma
+    d = tmp_path / "ftg" / "0001"
+    d.mkdir(parents=True)
+    (d / "ftg_11733_20261010_140244.bin.xz").write_bytes(lzma.compress(_learned(730)))
+    (d / "ftg_11734_20261010_140244.bin.xz").write_bytes(lzma.compress(_learned(999))[:40])      # 깨진 .xz 와 성한 .gz — 성한 쪽
+    (d / "ftg_11734_20261010_140244.bin.gz").write_bytes(gzip.compress(_learned(740)))
+    (d / "ftg_11735_20261010_140244.bin.xz").write_bytes(lzma.compress(_learned(750))[:40])      # 잘린 .xz 만 — 건너뛴다
+    failed = []
+    rows = tool.scan_cycle(1, d, None, failed)
+    assert [(r["serial"], r["fullcap_med"]) for r in rows] == [(11733, 730.0), (11734, 740.0)] and failed == [11735]
+
+
 def test_tool_output_survives_redirect(tmp_path):
     """[QA35 F1] 출력을 파일로 받으면(> log.txt) Windows 기본 인코딩(cp949)이 '—' 를 못 써 죽던 것 — 도구가 시작에서 utf-8 로 바꾼다."""
     import os
@@ -252,7 +267,7 @@ def test_tool_retries_other_form_and_keeps_short_cycle_open(tmp_path, monkeypatc
     assert seen == [1]                                                                    # 1 은 .bin 대신 .gz 로 읽어 두 대 다 셌다
     rows = list(csv.DictReader(out.open(encoding="utf-8-sig")))
     assert [(r["cycle"], r["serial"], r["fullcap_med"]) for r in rows] == [("1", "11733", "730.0"), ("1", "11734", "740.0")]
-    assert "경고: 사이클 2 셀 11734 읽기 실패 (.bin · .bin.gz 둘 다 — 압축 중일 수 있다)" in logs
+    assert "경고: 사이클 2 셀 11734 읽기 실패 (원본 · 압축본 모두 — 압축 중일 수 있다)" in logs
     assert any(m.startswith("경고: 사이클 2 셀 1대만 읽혔다 (추출 2대) — 센 사이클로 굳히지 않는다") for m in logs)
     (d2 / "ftg_11734_20261010_140244.bin.gz").write_bytes(gzip.compress(_learned(765)))  # 압축이 끝났다 — 다음 실행이 다시 센다
     logs.clear()

@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import csv
 import gzip
+import lzma
 import zlib
 import re
 import sys
@@ -26,7 +27,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from cellbench import ftglog  # noqa: E402
 
-FTG_NAME = re.compile(r"ftg_(\d+)_\d{8}_\d{6}\.bin(\.gz)?$")   # 보관하며 gzip 으로 줄인 것(.bin.gz)도 읽는다
+FTG_NAME = re.compile(r"ftg_(\d+)_\d{8}_\d{6}\.bin(\.gz|\.xz)?$")   # 보관하며 줄인 것도 읽는다 — .bin.gz(12-08 이전) · .bin.xz(tools/ftg_pack.py)
+PACKED = (".gz", ".xz")
+READ_ERRORS = (OSError, EOFError, gzip.BadGzipFile, zlib.error, lzma.LZMAError)   # 지워졌거나 덜 써진 파일
 
 
 def read_rows(path: Path) -> list[dict]:
@@ -57,28 +60,34 @@ def cycle_folders(set_dir: Path, lo: int | None, hi: int | None) -> list[tuple[i
 
 
 def _read_ftg(f: Path) -> bytes:
-    return gzip.decompress(f.read_bytes()) if f.suffix == ".gz" else f.read_bytes()
+    if f.suffix == ".gz":
+        return gzip.decompress(f.read_bytes())
+    if f.suffix == ".xz":
+        return lzma.decompress(f.read_bytes())
+    return f.read_bytes()
 
 
-def _other_form(f: Path) -> Path:
-    """ftg_….bin ↔ ftg_….bin.gz — 압축 작업이 .bin 을 막 지웠거나 .gz 를 아직 쓰는 중이면 다른 쪽이 읽힌다."""
-    return f.with_name(f.name[:-3]) if f.suffix == ".gz" else f.with_name(f.name + ".gz")
+def _forms(f: Path) -> list[Path]:
+    """같은 셀 기록의 모든 형식 — 고른 것 먼저, 그다음 .bin · .bin.gz · .bin.xz. 압축 작업이 원본을 막 지웠거나 압축본을 아직 쓰는 중이면
+    다른 쪽이 읽힌다."""
+    base = f.with_name(f.name[:-3]) if f.suffix in PACKED else f
+    return [f] + [g for g in (base, *(base.with_name(base.name + s) for s in PACKED)) if g != f]
 
 
 def scan_cycle(cycle: int, folder: Path, design: int | None, failed: list | None = None) -> list[dict]:
-    """한 사이클 폴더의 셀들을 센다. 읽기에 실패하면 다른 형식(.bin ↔ .bin.gz)으로 한 번 더 읽고, 그래도 실패한 셀 번호는 failed 에 담는다."""
+    """한 사이클 폴더의 셀들을 센다. 읽기에 실패하면 다른 형식(.bin · .bin.gz · .bin.xz)으로 다시 읽고, 그래도 실패한 셀 번호는 failed 에 담는다."""
     rows, files = [], {}
     for f in sorted(folder.glob("ftg_*.bin*")):
         m = FTG_NAME.search(f.name)
-        if m and (int(m.group(1)) not in files or not m.group(2)):     # 같은 셀의 .bin 과 .bin.gz 가 함께 있으면(압축 중) 원본 .bin 을 쓴다
+        if m and (int(m.group(1)) not in files or not m.group(2)):     # 같은 셀의 원본과 압축본이 함께 있으면(압축 중) 원본 .bin 을 쓴다
             files[int(m.group(1))] = f
     for serial, f in sorted(files.items()):
         data = None
-        for g in (f, _other_form(f)):
+        for g in _forms(f):
             try:
                 data = _read_ftg(g)
                 break
-            except (OSError, EOFError, gzip.BadGzipFile, zlib.error):              # 지워졌거나 덜 써진 파일 — 다른 형식으로 한 번 더
+            except READ_ERRORS:                                       # 지워졌거나 덜 써진 파일 — 다른 형식으로 다시
                 continue
         if data is None:
             if failed is not None:
@@ -149,7 +158,7 @@ def run(data: Path, set_id: int, lo: int | None, hi: int | None, out: Path | Non
         failed: list[int] = []
         rows = [{**r, "counted_at": first_at.get((c, int(r["serial"]))) or now} for r in scan_cycle(c, p, design, failed)]
         for s in failed:
-            log(f"경고: 사이클 {c} 셀 {s} 읽기 실패 (.bin · .bin.gz 둘 다 — 압축 중일 수 있다)")
+            log(f"경고: 사이클 {c} 셀 {s} 읽기 실패 (원본 · 압축본 모두 — 압축 중일 수 있다)")
         want = expected_cells(sd, c)
         if want is not None and len(rows) < want:                  # 셀이 모자라면 굳히지 않는다 — 파일에 안 쓰면 다음 실행이 다시 센다
             log(f"경고: 사이클 {c} 셀 {len(rows)}대만 읽혔다 (추출 {want}대) — 센 사이클로 굳히지 않는다. 다음 실행에서 다시 센다")

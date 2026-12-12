@@ -14,8 +14,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import gzip
-import zlib
 import statistics
 import sys
 import time
@@ -26,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 from cellbench import ftglog  # noqa: E402
 from cellbench.fg_follow import read_repush, write_repush  # noqa: E402
-from gauge_from_ftg import (FTG_NAME, _other_form, _read_ftg, _span, cycle_folders, expected_cells,  # noqa: E402
+from gauge_from_ftg import (FTG_NAME, READ_ERRORS, _forms, _read_ftg, _span, cycle_folders, expected_cells,  # noqa: E402
                             finished_cycles, read_rows)
 
 
@@ -34,16 +32,16 @@ def scan_cycle(cycle: int, folder: Path, failed: list | None = None) -> list[dic
     files: dict[int, Path] = {}
     for f in sorted(folder.glob("ftg_*.bin*")):
         m = FTG_NAME.search(f.name)
-        if m and (int(m.group(1)) not in files or not m.group(2)):     # .bin 과 .bin.gz 가 함께 있으면(압축 중) 원본 .bin
+        if m and (int(m.group(1)) not in files or not m.group(2)):     # 원본과 압축본(.gz · .xz)이 함께 있으면(압축 중) 원본 .bin
             files[int(m.group(1))] = f
     rows = []
     for serial, f in sorted(files.items()):
         data = None
-        for g in (f, _other_form(f)):
+        for g in _forms(f):
             try:
                 data = _read_ftg(g)
                 break
-            except (OSError, EOFError, gzip.BadGzipFile, zlib.error):
+            except READ_ERRORS:
                 continue
         if data is None:
             if failed is not None:
@@ -92,7 +90,7 @@ def run(data: Path, set_id: int, lo: int | None = None, hi: int | None = None, o
         failed: list[int] = []
         rows = scan_cycle(c, p, failed)
         for s in failed:
-            log(f"경고: 사이클 {c} 셀 {s} 읽기 실패 (.bin · .bin.gz 둘 다 — 압축 중일 수 있다)")
+            log(f"경고: 사이클 {c} 셀 {s} 읽기 실패 (원본 · 압축본 모두 — 압축 중일 수 있다)")
         want = expected_cells(sd, c)
         if want is not None and len(rows) < want:
             log(f"경고: 사이클 {c} 셀 {len(rows)}대만 읽혔다 (추출 {want}대) — 굳히지 않는다. 다음 실행에서 다시 센다")

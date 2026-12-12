@@ -20,6 +20,8 @@ supervisor_tick_s 마다 한 번 아래 순서로 점검한다.
   ⑦ data/supervisor.json 에 결과와 불(alerts) · Slack 연결 여부(slack), data/health.json 에 신호등 판정 (run_once 가 쓰고 클라우드에도 올린다)
   ⑧ plug_scan_every_s(10분)마다 시험망의 플러그를 찾아 data/plugs.json 에 둔다 — 결과판의 '미등록 감지'·세트 등록 화면의 재료.
      등록된 플러그에는 접속하지 않고(plug.discover_plugs), 실패해도 점검은 계속한다
+  ⑨ 1시간마다 tools/ftg_pack.py 를 창 없이 띄워 끝난 사이클의 셀 기록(FTG)을 .bin.xz 로 줄인다(약 18 %) — 2026-12-08 디스크가
+     6.6 GB 까지 찼다. 도구가 스스로 하나만 돌고, 추출 중이면 다음 실행으로 미룬다. 띄운 시각은 memo.ftg_pack_t
 
 되살리지 않는 것 — 사람이 일부러 멈춘 엔진(stopped · interrupted · config_error — 설정 오류도 플러그는 켠다; done 은 auto_continue 가
 꺼져 있을 때만 — 켜져 있으면 다 돌고 끝난 엔진은 옛 코드의 것이므로 되살린다, 2026-10-11), 연속 실패로 스스로 멈춘
@@ -84,6 +86,7 @@ PLUG_GUARD_EVERY_S = 600.0     # 엔진이 돌지 않는 동안 플러그를 읽
 GUARD_FLOOR_S = 1800.0         # 엔진이 돌지 않는 동안 켜짐 · 바닥 전력(stuck_w ~ floor_w_max)이 이만큼 이어지면 끊었다 켠다 (자동 복구 규칙 B —
                                # 급전 없는 최악 40분 · 잃는 잔량 13 %p · 엔진이 하루 종일 없으면 릴레이 약 72번. 레일 독은 같은 판정을 2시간으로 쓴다)
 SET_GUARD_EVERY_S = PLUG_GUARD_EVERY_S   # 엔진이 도는 동안 운전하지 않는 등록 세트의 플러그를 읽는 간격 (세트 지키기 — set_guard)
+FTG_PACK_EVERY_S = 3600.0      # 끝난 사이클의 FTG 를 줄이는 도구(tools/ftg_pack.py)를 띄우는 간격 — 사이클 하나가 약 7시간이라 1시간이면 충분하다
 SET_SILENT_S = 900.0           # 그 세트 셀이 이만큼 하나도 안 들리면 set_silent (노랑 · Slack)
 SET_KICK_W = 20.0              # 켜짐인데 이 전력 이하(충전도 아님)가 SET_STALL_READS 번 연속이고 셀이 들리며 만충이 아니면 끊었다 켠다
 SET_STALL_READS = 3
@@ -531,6 +534,8 @@ class Deps:
     # 감시자 프로세스 안에서만 이어진다 — 재부팅하면 단조 시계가 처음부터 시작하므로 파일에 남기지 않는다
     mono: Callable[[], float] = time.monotonic
     beat_seen: dict | None = None
+    # 끝난 사이클의 FTG 를 .bin.xz 로 줄이는 도구를 창 없이 띄운다 → pid (⑨). None = 띄우지 않음(모의 · 검사)
+    pack_ftg: Callable[[], int] | None = None
 
 
 def tick(cfg: Config, data: Path, prev: dict | None, deps: Deps, now_t: float) -> tuple[dict, list[str]]:
@@ -1268,6 +1273,19 @@ def _plugs(data: Path, deps: Deps, now_t: float, cfg: Config) -> tuple[dict | No
     return {"t": now_t, "plugs": list(found), "by": "supervisor"}, True
 
 
+def ftg_pack(memo: dict, deps: Deps, now_t: float) -> str | None:
+    """⑨ FTG_PACK_EVERY_S 마다 FTG 압축 도구를 띄운다. 띄운 시각은 memo.ftg_pack_t(supervisor.json) — 감시자가 다시 떠도 이어 받는다.
+    띄우지 못하면 로그에 남길 한 줄(다음 시도는 한 간격 뒤). 압축 결과는 도구가 data/ftg_pack.log 에 따로 남긴다."""
+    if deps.pack_ftg is None or 0 <= now_t - _f(memo.get("ftg_pack_t")) < FTG_PACK_EVERY_S:
+        return None
+    memo["ftg_pack_t"] = now_t
+    try:
+        deps.pack_ftg()
+    except Exception as e:
+        return f"FTG 압축 도구를 띄우지 못함 — {type(e).__name__}: {e} ({FTG_PACK_EVERY_S / 60:.0f}분 뒤 다시)"
+    return None
+
+
 def data_path(root: Path, cfg: Config) -> Path:
     d = Path(cfg.data_dir)
     return d if d.is_absolute() else root / d
@@ -1330,6 +1348,9 @@ def run_once(root: Path, config_path, make_deps: Callable[[Config, Path], Deps],
         log(data, summary)
     report["memo"]["summary"] = summary
     if not dry:
+        pack_why = ftg_pack(report["memo"], deps, now_t)
+        if pack_why:
+            log(data, pack_why)
         write_json_atomic(data / STATE_FILE, report)
         if osinfo is not None:
             write_json_atomic(data / OSINFO_FILE, osinfo)
