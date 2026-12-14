@@ -2,7 +2,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // 자산 그래프 정합 검사 — 프로즈에 묻혀 있던 자산 의존을 기계가 검사한다.
 //
-// 왜 이 스크립트가 있나. 창고의 자산들은 서로 의존한다 — 예를 들어 데이터베이스
+// 왜 이 스크립트가 있나. Template 저장소의 자산들은 서로 의존한다 — 예를 들어 데이터베이스
 // 쓰기 규칙은 훅·설정과 셋이 한 몸이라 "셋을 함께 옮긴다"고 규칙 문서에 적혀
 // 있었다. 그런데 그 의존이 전부 문장 속에 있어서, 반쪽만 배포된 저장소(규칙은
 // 있는데 훅이 없는)나 죽은 참조(문서가 가리키는 파일이 없는 저장소)를 기계가
@@ -14,14 +14,15 @@
 //      오류다 (전부 있거나 전부 없어야 한다).
 //   2. 참조(reference) — from 파일이 있으면 to 파일도 있어야 한다.
 //      optional=true 인 참조(동기화되지 않는 docs/ 등)는 경고로만 본다.
-//   3. (--readme 를 준 창고 전용) .claude/rules/*.md 가 README 표에 전부 있는가.
+//   3. (--readme 를 준 Template 저장소 전용) .claude/rules/*.md 가 README 표에 전부 있는가.
+//      하위 저장소에서는 --readme 를 줘도 건너뛴다(.claude/sync-removed.txt 가 있는 저장소만 Template 저장소로 본다).
 //   4. 이 저장소의 .github/workflows/*.yml 이 파싱되는가.
 //
 // 실행:
 //   node .claude/workflows/asset-graph-check.mjs                 (현재 저장소 검사)
 //   node .claude/workflows/asset-graph-check.mjs --root <경로>    (다른 저장소 검사)
 //   node .claude/workflows/asset-graph-check.mjs --readme README.md
-//       (창고 전용: .claude/rules/*.md 전부가 README 에 언급되는지도 검사 —
+//       (Template 저장소 전용: .claude/rules/*.md 전부가 README 에 언급되는지도 검사 —
 //        표에 없는 규칙은 아무도 그것이 있다는 것을 모른다)
 //
 // 검사 4를 왜 두었나. 파싱되지 않는 워크플로는 GitHub 이 잡을 하나도 만들지 못한 채 0초 만에 실패시키므로,
@@ -74,8 +75,18 @@ for (const r of graph.references || []) {
   else errors.push(line);
 }
 
-// 3. (창고 전용) 규칙 파일 전부가 README 에 언급되는가
-if (README) {
+// 3. (Template 저장소 전용) 규칙 파일 전부가 README 에 언급되는가
+//
+// 왜 Template 저장소에서만 보나. README 의 공용 규칙 표는 Template 저장소가 소유한 문서다. 하위 저장소의 README 는
+// 그 저장소 것이라, 동기화 봇이 규칙 파일(예: ledger.md)을 내려보내도 표에 줄이 생기지 않는다. 하위 저장소의 옛 검사
+// 워크플로가 이 검사기를 `--readme README.md` 로 부르면 규칙이 새로 내려올 때마다 이 검사가 실패했다(WFSGI, 2026-12-12).
+// Template 저장소는 동기화 삭제 목록(.claude/sync-removed.txt)을 소유하고 그 파일은 하위로 내려가지 않으므로,
+// 그 파일이 있는 저장소만 Template 저장소로 본다.
+const IS_TEMPLATE = existsSync(join(ROOT, ".claude/sync-removed.txt"));
+if (README && !IS_TEMPLATE) {
+  console.log("안내: 이 저장소는 Template 저장소가 아니라 README 규칙 표 대조(검사 3)를 건너뜁니다.");
+}
+if (README && IS_TEMPLATE) {
   const readme = readFileSync(join(ROOT, README), "utf8");
   const rulesDir = join(ROOT, ".claude/rules");
   if (existsSync(rulesDir)) {

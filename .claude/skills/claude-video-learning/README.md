@@ -3,7 +3,7 @@
 A Claude Code **skill** that turns any video (YouTube URL or local file) into a polished, reusable **learning packet** — not a throwaway chat summary.
 
 For each video it produces a dedicated folder containing:
-- **`[교육자료] *.pdf`** — a landscape‑A4 educational document: conclusion‑first, segmented into **STEP**s the reader can stop at by depth (CEO → implementer), with the key diagrams **redrawn as clean vector (SVG) graphics** in one unified design.
+- **`[교육자료] *.pdf`** — a landscape‑A4 educational document: conclusion‑first, segmented into **STEP**s the reader can stop at by depth (decision-maker → implementer), with the key diagrams **redrawn as clean vector (SVG) graphics** in one unified design.
 - **`분석.html`** — the same document as a self‑contained interactive web page (click any diagram to zoom full‑screen).
 - **`frames/`, `transcript_*.txt`, `subtitles_*.vtt`** — reference assets.
 - A root **`00_README.md`** index across all videos in the library.
