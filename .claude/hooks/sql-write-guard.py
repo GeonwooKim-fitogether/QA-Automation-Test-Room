@@ -12,12 +12,12 @@ Supabase 의 SQL 실행 도구(`execute_sql`)는 권한 목록에서 통째로 �
 이 훅이 그 틈을 메웁니다. 도구가 호출되기 직전에 쿼리문을 읽어, 읽기만 하는
 쿼리면 그대로 통과시키고, 데이터나 구조를 바꾸는 쿼리면 차단합니다.
 
-## 네 개의 감시면 — 저장소가 어느 통로를 쓰든 관문이 서게
+## 네 개의 감시면 — 저장소가 어느 통로를 쓰든 검토 단계가 서게
 
 | 감시면 | 하는 일 | 이 훅의 처리 |
 |---|---|---|
-| 커넥터의 `execute_sql` | 조회와 쓰기가 한 도구에 섞여 있다 | 쿼리문을 읽어 **가린다.** 조회면 통과, 쓰기면 차단 |
-| 커넥터의 `apply_migration` | 데이터베이스 구조를 바꾸는 스크립트를 적용한다 | 두 단계다. 먼저 그 파일이 **push 됐는지** 보고 아니면 열쇠와 무관하게 차단한다. push 됐으면 그다음은 전부 쓰기이므로 열쇠를 요구한다 |
+| 커넥터의 `execute_sql` (서버 이름 무관) | 조회와 쓰기가 한 도구에 섞여 있다 | 쿼리문을 읽어 **가린다.** 조회면 통과, 쓰기면 차단. 저장소가 위임한 개발 DB 면 쓰기도 통과 |
+| 커넥터의 `apply_migration` (서버 이름 무관) | 데이터베이스 구조를 바꾸는 스크립트를 적용한다 | 두 단계다. 먼저 그 파일이 **push 됐는지** 보고 아니면 열쇠와 무관하게 차단한다. push 됐으면 그다음은 전부 쓰기이므로 열쇠를 요구한다. 위임된 개발 DB 면 push 판정만 하고 통과 |
 | `Bash` | 자체 호스팅 저장소는 셸 스크립트로 마이그레이션을 적용한다 | 명령이 그 스크립트를 **실행하는지** 가려, 실행이면 커넥터와 같은 순서(push 판정 → 열쇠)를 적용한다. 그 밖의 모든 셸 명령에는 아무 판정도 내지 않는다 |
 | GitHub Actions 실행 도구 | 적용을 **저장소의 자동 작업(워크플로)** 으로 옮기면, 그 작업을 부르는 것이 곧 라이브 쓰기다 | 부르려는 워크플로 파일 이름이 라이브 데이터베이스를 바꾸는 목록에 있을 때만 같은 순서를 적용한다. 다른 워크플로(빌드·검사·배포)에는 아무 판정도 내지 않는다 |
 
@@ -26,7 +26,7 @@ Supabase 의 SQL 실행 도구(`execute_sql`)는 권한 목록에서 통째로 �
 보지 않던 경로여서 아무 확인 없이 지나갔습니다. `execute_sql` 만 막아 두면 옆문이
 열려 있는 셈입니다.
 
-세 번째를 더한 이유도 같은 모양입니다. **통로가 옮겨가면 관문은 따라가지 않습니다.**
+세 번째를 더한 이유도 같은 모양입니다. **통로가 옮겨가면 검토 단계는 따라가지 않습니다.**
 Fitstack 이 2026-09-03 에 관리형 Supabase 에서 자체 호스팅으로 옮기자 적용 통로가
 커넥터 호출에서 셸 스크립트 실행으로 바뀌었고, 훅은 옛 통로를 그대로 지키고 있었습니다.
 막는 장치가 아무도 다니지 않는 길에 서 있는 상태였고, 오류는 한 번도 나지 않았습니다.
@@ -35,12 +35,39 @@ Fitstack 이 2026-09-03 에 관리형 Supabase 에서 자체 호스팅으로 옮
 저장소의 자동 작업으로 옮기면(원격 세션에는 클라우드 접속 자격이 없으므로 그렇게 옮기게
 됩니다), 셸 감시면이 보던 명령은 더 이상 세션에서 실행되지 않습니다. 대신 세션은 "그
 워크플로를 돌려라"라고 GitHub 에 요청하고, 실제 적용은 GitHub 의 실행기가 합니다. 그
-요청 한 번이 곧 라이브 데이터베이스 쓰기이므로, 이 감시면이 그 자리에 관문을 세웁니다.
+요청 한 번이 곧 라이브 데이터베이스 쓰기이므로, 이 감시면이 그 자리에 검토 단계를 세웁니다.
 
 정직하게 적어 둘 한계가 하나 있습니다. 이 감시면은 **새로 실행하는 요청**(`run_workflow`)
 만 가립니다. 이미 돌았던 실행을 다시 돌리는 요청(`rerun_*`)은 실행 번호만 넘어오고 그것이
 어느 워크플로였는지 훅이 알 수 없어 판정하지 않습니다. 그 구멍은 훅이 아니라 **적용
 스크립트 쪽**에서 막습니다 — 이미 적용된 버전을 다시 적용하려 하면 스크립트가 거부합니다.
+
+## 커넥터는 이름이 아니라 끝말로 알아본다 (2026-11-19 실측)
+
+앞의 두 감시면은 원래 `mcp__Supabase__execute_sql` 처럼 **도구 이름 전체**로 커넥터를
+알아봤습니다. 그런데 Claude 데스크톱 앱에서는 같은 Supabase 커넥터의 이름이
+`mcp__2697e772-cf1b-40ff-9116-9515d43dc978__execute_sql` 처럼 **UUID** 로 붙습니다. 설정의
+matcher 도, 이 훅 안의 이름 대조도 맞지 않아 훅이 아예 불리지 않았습니다. 실측으로 확인한
+것 — 이 훅이 쓰기로 판정하는 쿼리(`select 1 as "set"`)가 데스크톱 앱에서 그대로 실행됐습니다.
+세 번째 감시면이 태어난 것과 같은 모양입니다 — 이름이 바뀌자 검토 단계가 따라가지 않았습니다.
+
+그래서 이제 서버 이름은 보지 않고 **끝말**(`__execute_sql` · `__apply_migration`)로 알아봅니다.
+읽기 전용 서버(`supabase-readonly`)만 뺍니다 — 그 서버는 권한 수준에서 쓰기가 불가능하므로,
+훅이 참견하면 오탐으로 조회만 막을 뿐입니다.
+
+## 개발 DB 는 저장소가 위임한다 — `.claude/dev-db.json`
+
+끝말로 넓히면 개발 DB 에 대한 쓰기도 전부 열쇠를 요구하게 됩니다. 그런데 개발 DB 적용과
+그 뒤의 검증(실데이터로 실행해 보고 되돌리기)은 사람이 세션에 맡긴 일입니다(Fitstack,
+2026-09-23 "개발 DB에 모두 포함시켜주고 … 라이브 DB는 남겨둬"). 쓰기마다 열쇠를 요구하면 그
+위임이 무너지고, 세션은 검증을 사람에게 넘기게 됩니다.
+
+그래서 저장소가 `.claude/dev-db.json` 의 `dev_projects` 에 적은 프로젝트(`project_id`)만
+열쇠 없이 통과시킵니다. 마이그레이션 적용이면 그래도 **적용 전 push 판정은 먼저** 합니다 —
+push 는 승인과 무관하게 다른 세션이 내 변경을 읽는 유일한 통로이기 때문입니다. 이 파일은
+저장소 소유라 동기화되지 않고, 파일이 없는 저장소에서는 모든 프로젝트가 예전처럼 열쇠를
+요구합니다. 개발 DB 에 적용한 직후 세션이 할 검증 목록은 짝 훅 `dev-verify-reminder.py` 가
+세션에 넣어 줍니다.
 
 ## 왜 "확인 요청"이 아니라 "차단"인가 — 이 환경에서 실측한 결과
 
@@ -183,8 +210,21 @@ RECEIPT_TTL_SECONDS = 900
 # `execute_sql` 은 조회와 쓰기가 한 도구에 섞여 있어 쿼리문을 읽어 가려야 한다.
 # `apply_migration` 은 가릴 것이 없다 — 마이그레이션은 정의상 데이터베이스의 구조를
 # 바꾸는 스크립트이므로 전부 쓰기다. 그래서 쿼리 내용과 무관하게 열쇠를 요구한다.
-SQL_TOOL = "mcp__Supabase__execute_sql"
-MIGRATION_TOOL = "mcp__Supabase__apply_migration"
+#
+# 서버 이름은 보지 않고 끝말로 알아본다(2026-11-19). 데스크톱 앱은 같은 커넥터를
+# `mcp__<UUID>__execute_sql` 로 부르고, claude.ai/code 는 `mcp__Supabase__execute_sql` 로,
+# CLI 는 `mcp__claude_ai_Supabase__execute_sql` 로 부른다. 이름 전체로 대조하던 동안
+# 데스크톱 앱에서는 이 훅이 한 번도 불리지 않았다. 설정의 matcher 도 같은 끝말로 넓혔다.
+SQL_TOOL_SUFFIX = "__execute_sql"
+MIGRATION_TOOL_SUFFIX = "__apply_migration"
+
+# 끝말이 같아도 보지 않는 서버. 읽기 전용 서버는 권한 수준에서 쓰기가 불가능하므로,
+# 이 훅이 참견하면 문자열 밖의 낱말(예: 칸 이름 "set")을 쓰기로 오인해 조회만 막는다.
+READONLY_SERVERS = ("supabase-readonly",)
+
+# 저장소가 "여기는 개발 DB 다, 세션에 맡긴다"고 적는 파일. 저장소 소유라 동기화되지 않는다.
+# 모양: {"dev_projects": [{"id": "<project_id>", "name": "<사람이 읽는 이름>"}], ...}
+DEV_DB_FILENAME = "dev-db.json"
 
 # 세 번째 감시면 — 셸로 라이브 데이터베이스를 바꾸는 스크립트.
 #
@@ -194,7 +234,7 @@ MIGRATION_TOOL = "mcp__Supabase__apply_migration"
 # 호스팅으로 옮기면 마이그레이션을 적용하는 통로가 커넥터 호출에서 **셸 스크립트 실행**
 # 으로 바뀐다(예: `sh selfhost/apply-migration.sh <파일>`). 통로가 옮겨간 뒤에도 훅이 옛
 # 통로만 보고 있으면, 차단 장치는 아무도 다니지 않는 길을 지키고 **실제로 쓰는 길에는
-# 승인 관문이 없다.** Fitstack 이 2026-09-03 에 자체 호스팅으로 컷오버한 뒤 정확히 그
+# 승인 검토 단계가 없다.** Fitstack 이 2026-09-03 에 자체 호스팅으로 컷오버한 뒤 정확히 그
 # 상태였고, 그것을 메우려고 이 감시면을 더했다.
 #
 # ## 무엇을 라이브 쓰기로 보나 — 스크립트 두 종류만
@@ -205,6 +245,26 @@ LIVE_DB_WRITE_SCRIPTS = (
     ("apply-migration.sh", "마이그레이션을 라이브 데이터베이스에 적용하는 스크립트"),
     ("deploy-stack.sh", "스택을 다시 세우며 데이터베이스를 복원·교체할 수 있는 스크립트"),
     ("ssm-sql.py", "aws CLI 없이 라이브 데이터베이스에 SQL 을 보내는 대체 경로"),
+)
+
+# 스크립트가 아니라 **도구의 하위 명령**으로 데이터베이스를 바꾸는 통로 (2026-11-05).
+#
+# FitOps 는 Prisma 로 DB 를 바꾼다(`npx prisma db push`, 장부 도입 뒤에는 `prisma migrate
+# deploy`). 이 명령들은 `.env` 의 접속 주소가 가리키는 곳을 바로 바꾸는데, 그 주소가 운영을
+# 가리키는지는 명령만 보고 알 수 없다. 그래서 대상과 무관하게 열쇠를 요구한다.
+# `supabase db push` 는 Fitstack 문서에 남아 있는 옛 통로(구 클라우드)라 함께 막는다.
+#
+# 판정은 "첫 자리가 그 도구이고, 뒤에 하위 명령 낱말이 그 순서로 붙어 있는가"다. 깃발(`-`로
+# 시작하는 것)은 건너뛰고 보므로 `prisma --schema x db push` 도 걸린다. 그 밖의 하위 명령 —
+# `prisma generate`·`migrate diff`·`migrate status`(읽기만 함)·`supabase start`(로컬) — 은
+# 통과한다. 한계: `npm run db:push` 처럼 package.json 스크립트로 감싸면 가려내지 못한다.
+LIVE_DB_WRITE_COMMANDS = (
+    ("prisma", ("db", "push"), "Prisma 도면을 접속된 데이터베이스에 그대로 맞추는 명령"),
+    ("prisma", ("db", "execute"), "Prisma 로 접속된 데이터베이스에 SQL 을 실행하는 명령"),
+    ("prisma", ("migrate", "deploy"), "Prisma 마이그레이션을 접속된 데이터베이스에 적용하는 명령"),
+    ("prisma", ("migrate", "reset"), "접속된 데이터베이스를 지우고 다시 세우는 Prisma 명령"),
+    ("prisma", ("migrate", "resolve"), "Prisma 마이그레이션 장부를 손으로 고치는 명령"),
+    ("supabase", ("db", "push"), "마이그레이션을 원격 Supabase 에 적용하는 명령"),
 )
 
 # 한 줄에 여러 명령이 붙어 있으면 토막마다 따로 본다.
@@ -220,6 +280,9 @@ SEGMENT_SPLIT = re.compile(r"(?:\|\||&&|[;|\n])")
 COMMAND_WRAPPERS = {
     "sh", "bash", "zsh", "dash", "sudo", "env", "time", "nohup", "exec", "xargs",
     "python", "python3",
+    # 패키지 실행기 (2026-11-05). `npx prisma db push` 의 첫 자리가 `npx` 라 벗겨야 걸린다.
+    # 벗긴 다음 자리가 목록에 있을 때만 판정하므로 `pnpm check`·`npm run test` 는 그대로다.
+    "npx", "pnpm", "npm", "yarn", "bunx", "dlx",
 }
 
 BASH_TOOL = "Bash"
@@ -231,19 +294,57 @@ BASH_TOOL = "Bash"
 # 원격 세션(claude.ai/code)에는 클라우드 접속 자격이 없어서 적용 스크립트를 직접 실행할 수
 # 없다. 그래서 적용을 저장소의 워크플로로 옮기고 세션은 그것을 "돌려 달라"고 부르게 된다.
 # 그 순간 셸 감시면은 아무것도 보지 못한다 — 세션이 실행하는 명령이 없기 때문이다.
-# **부르는 행위 자체가 라이브 쓰기**이므로 그 자리에 관문을 세운다.
+# **부르는 행위 자체가 라이브 쓰기**이므로 그 자리에 검토 단계를 세운다.
 #
 # ## 무엇을 라이브 쓰기로 보나 — 목록에 적힌 워크플로 파일만
 #
 # 빌드·검사·배포 워크플로까지 막으면 관계없는 작업이 멈춘다(셸 감시면과 같은 이유다).
 # 그래서 데이터베이스를 바꾸는 워크플로만 이름으로 적어 둔다. 새 통로를 만들면서 여기에
-# 등재하지 않으면, 이 감시면이 태어난 그 상태(관문 없는 통로)로 되돌아간다.
+# 등재하지 않으면, 이 감시면이 태어난 그 상태(검토 단계 없는 통로)로 되돌아간다.
 ACTIONS_TOOL = "mcp__github__actions_run_trigger"
 LIVE_DB_WRITE_WORKFLOWS = (
     ("db-migration-apply.yml", "마이그레이션을 라이브 데이터베이스에 적용하는 워크플로"),
 )
 
-WATCHED_TOOLS = (SQL_TOOL, MIGRATION_TOOL, BASH_TOOL, ACTIONS_TOOL)
+def tool_kind(tool_name: str):
+    """이 훅이 볼 도구인지, 보면 어느 감시면인지. 볼 것이 아니면 None.
+
+    돌려주는 값: "sql" · "migration" · "bash" · "actions" · None
+    """
+    name = tool_name or ""
+    if name == BASH_TOOL:
+        return "bash"
+    if name == ACTIONS_TOOL:
+        return "actions"
+    if not name.startswith("mcp__"):
+        return None
+    server = name[len("mcp__"):].rsplit("__", 1)[0]
+    if server in READONLY_SERVERS:
+        return None
+    if name.endswith(SQL_TOOL_SUFFIX):
+        return "sql"
+    if name.endswith(MIGRATION_TOOL_SUFFIX):
+        return "migration"
+    return None
+
+
+def dev_projects() -> dict:
+    """저장소가 위임한 개발 DB 프로젝트 {project_id: 이름}. 파일이 없거나 깨졌으면 빈 dict.
+
+    빈 dict 는 "위임 없음"이다 — 모든 프로젝트가 예전처럼 열쇠를 요구한다. 파일이 깨졌을 때
+    통과 쪽이 아니라 이쪽으로 가는 것은, 판단이 애매하면 차단으로 가는 이 훅의 원칙 그대로다.
+    """
+    path = os.path.join(repo_root(), ".claude", DEV_DB_FILENAME)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    found = {}
+    for entry in (data.get("dev_projects") or []) if isinstance(data, dict) else []:
+        if isinstance(entry, dict) and entry.get("id"):
+            found[str(entry["id"])] = str(entry.get("name") or entry["id"])
+    return found
 
 
 def unlock_path() -> str:
@@ -265,6 +366,9 @@ def call_fingerprint(payload: dict) -> str:
         str(payload.get("tool_name") or ""),
         str(ti.get("name") or ""),
         str(ti.get("query") or ""),
+        # 대상 프로젝트도 넣는다. 넣지 않으면 한 프로젝트에 승인받은 쿼리의 영수증으로
+        # 같은 쿼리를 **다른 프로젝트**에 보낼 수 있다(커넥터 하나가 여러 프로젝트를 본다).
+        str(ti.get("project_id") or ""),
         # 셸 명령도 지문에 넣는다. 넣지 않으면 모든 Bash 호출의 지문이 같아져,
         # 한 번 승인한 명령의 영수증으로 **다른 명령**이 통과할 수 있다.
         str(ti.get("command") or ""),
@@ -288,7 +392,7 @@ def consume_unlock(fingerprint: str) -> bool:
 
     ## 무엇으로 "같은 호출"을 가르나 — 시간이 아니라 지문이다
 
-    앞선 판(2026-08-20)은 시간만 봤다. 지문을 대조하려 했더니 두 발동의 입력이 달라 짝이
+    앞선 버전(2026-08-20)은 시간만 봤다. 지문을 대조하려 했더니 두 발동의 입력이 달라 짝이
     맞지 않는다는 관찰이 있었기 때문이다. 그 대신 "방금 열쇠를 썼고 아직 60초 안이다"만 보고,
     느슨해진 만큼을 **영수증 일회성**으로 되받았다.
 
@@ -300,7 +404,7 @@ def consume_unlock(fingerprint: str) -> bool:
          지문이 갈린다는 전제 자체가 지금은 사실이 아니다.
 
     그래서 축을 바꾼다. **지문이 같아야 통과**시키고, 시간은 넉넉한 상한으로만 쓴다. 이것은
-    앞선 판보다 **느슨하지 않고 더 촘촘하다** — 예전에는 60초 안이면 *아무* 쓰기나 한 번
+    앞선 버전보다 **느슨하지 않고 더 촘촘하다** — 예전에는 60초 안이면 *아무* 쓰기나 한 번
     통과했지만, 이제는 승인받은 그 호출과 글자까지 같은 것만 통과한다.
 
     ## 왜 재사용 횟수를 세지 않나
@@ -472,6 +576,12 @@ def bash_live_db_write(command: str):
         if not tokens:
             continue
         target = os.path.basename(tokens[0].strip("\"'()"))
+        words = [t.strip("\"'()") for t in tokens[1:] if not t.startswith("-")]
+        for tool, sub, label in LIVE_DB_WRITE_COMMANDS:
+            if target == tool and any(
+                tuple(words[i:i + len(sub)]) == sub for i in range(len(words))
+            ):
+                return label, None
         for script, label in LIVE_DB_WRITE_SCRIPTS:
             if target == script:
                 sql_arg = next(
@@ -565,7 +675,7 @@ def classify(query: str):
         return False, "읽기 전용 쿼리가 아닙니다 — 쿼리가 비어 있어 무엇을 실행하는지 판단할 수 없습니다"
 
     for statement in statements:
-        first = re.split(r"[\s(]+", statement.lstrip("("), 1)[0].lower()
+        first = re.split(r"[\s(]+", statement.lstrip("("), maxsplit=1)[0].lower()
         if first not in READ_STARTERS:
             return False, f"읽기 전용 쿼리가 아닙니다 — 조회로 시작하지 않는 문장이 있습니다 ({first})"
 
@@ -588,17 +698,26 @@ def emit(decision: str, reason: str) -> None:
 
 
 def main() -> int:
+    # 한국어 Windows 는 파이프의 기본 인코딩이 cp949 다. 그대로 두면 판정문의 줄표(—) 같은
+    # 글자를 내보내다 훅이 죽고(exit 1 — Claude Code 는 판정 없이 도구를 그대로 실행한다),
+    # 입력의 한글이 깨져 명령·경로 대조가 빗나간다. Claude Code 는 UTF-8 JSON 으로 주고받으므로
+    # 세 통로를 모두 UTF-8 로 고정한다. (2026-11-09 실측, 원장 부록 C 훅 줄)
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     try:
         payload = json.load(sys.stdin)
     except Exception:
         # 입력을 못 읽으면 판단하지 않고 원래 권한 흐름에 맡긴다.
         return 0
 
-    tool = payload.get("tool_name")
-    if tool not in WATCHED_TOOLS:
+    kind = tool_kind(payload.get("tool_name"))
+    if kind is None:
         return 0
 
-    if tool == BASH_TOOL:
+    if kind == "bash":
         command = (payload.get("tool_input") or {}).get("command") or ""
         label, sql_arg = bash_live_db_write(command)
         if not label:
@@ -615,7 +734,7 @@ def main() -> int:
             return 0
 
         reason = f"셸로 라이브 데이터베이스를 바꾸는 명령입니다 — {label}"
-    elif tool == ACTIONS_TOOL:
+    elif kind == "actions":
         label, sql_arg = actions_live_db_write(payload.get("tool_input") or {})
         if not label:
             # 라이브 데이터베이스를 바꾸는 워크플로가 아니다 — 빌드·검사·배포를 부르는
@@ -631,14 +750,24 @@ def main() -> int:
             "라이브 데이터베이스를 바꾸는 워크플로를 실행하려는 요청입니다"
             f" — {label}"
         )
-    elif tool == MIGRATION_TOOL:
+    elif kind == "migration":
         # 열쇠보다 **앞에** 두는 판정. 열쇠는 "사용자가 이 SQL 을 승인했다"를 뜻하는데,
         # push 여부는 승인으로 대체될 수 없다 — push 하지 않고 적용하면 다음 세션이 그
         # 변경을 볼 방법이 아예 없기 때문이다. 2026-08-18 되돌림 사고의 원인 절반이 이것이다.
-        name = (payload.get("tool_input") or {}).get("name") or ""
+        # 개발 DB 위임도 이 판정은 넘지 못한다 — 위임은 승인을 대신할 뿐 push 를 대신하지 않는다.
+        tool_input = payload.get("tool_input") or {}
+        name = tool_input.get("name") or ""
         state, detail = migration_push_state(name)
         if state == "unpushed":
             emit("deny", push_denied_reason(detail))
+            return 0
+        dev_name = dev_projects().get(str(tool_input.get("project_id") or ""))
+        if dev_name:
+            emit("allow", (
+                f"개발 DB({dev_name})에 대한 마이그레이션 적용입니다 — 저장소가 "
+                f".claude/{DEV_DB_FILENAME} 로 세션에 맡긴 곳이라 열쇠 없이 통과합니다. "
+                "적용 직후 검증 목록이 세션에 들어갑니다."
+            ))
             return 0
         if state == "unknown":
             reason = (
@@ -648,13 +777,23 @@ def main() -> int:
         else:
             reason = "마이그레이션은 데이터베이스의 구조를 바꾸는 스크립트입니다"
     else:
-        query = (payload.get("tool_input") or {}).get("query") or ""
+        tool_input = payload.get("tool_input") or {}
+        query = tool_input.get("query") or ""
         is_read_only, reason = classify(query)
         if is_read_only:
             # 침묵(정상 권한 흐름 위임)이 아니라 명시적 allow 를 낸다.
             # 이 원격 환경에서는 허용 목록만으로 확인 창이 사라지지 않는 것이
             # 실측됐기 때문이다(파일 상단 설명 참조).
             emit("allow", "읽기 전용 조회입니다 — 데이터를 바꾸지 않으므로 자동 승인합니다.")
+            return 0
+        dev_name = dev_projects().get(str(tool_input.get("project_id") or ""))
+        if dev_name:
+            # 개발 DB 의 쓰기는 세션에 맡긴 일이다. 적용 뒤 검증(실데이터로 실행하고 되돌리기)도
+            # 이 통로를 쓰므로, 여기서 열쇠를 요구하면 검증이 사람에게 넘어간다.
+            emit("allow", (
+                f"개발 DB({dev_name})에 대한 쓰기입니다 — 저장소가 .claude/{DEV_DB_FILENAME} 로 "
+                "세션에 맡긴 곳이라 열쇠 없이 통과합니다."
+            ))
             return 0
 
     # 사람이 허락해 둔 일회용 열쇠가 있으면 이번 한 번만 통과시킨다.

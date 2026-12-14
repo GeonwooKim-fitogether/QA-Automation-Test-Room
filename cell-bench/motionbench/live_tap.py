@@ -36,8 +36,8 @@ class LiveTap(LiveListener):
     끝을 기다릴 때는 join() · is_alive() 대신 done 을 본다 — 부모의 self._stop(Event)이 Thread._stop() 을 가려서,
     Python 3.11 에서는 끝난 이 스레드에 join() · is_alive() 를 부르면 TypeError 가 난다. 파일은 이 스레드가 끝나며 닫는다."""
 
-    def __init__(self, cfg: Config, path: Path, qc: qc_live.QcLive | None = None):
-        super().__init__(cfg)
+    def __init__(self, cfg: Config, path: Path, qc: qc_live.QcLive | None = None, bind_wait: float | None = None):
+        super().__init__(cfg) if bind_wait is None else super().__init__(cfg, bind_wait)
         self.qc = qc                                # 있으면 실시간 화면용 요약(qc_now.json)의 재료를 모은다
         self.out = open(path, "ab", buffering=0)    # 버퍼 없이 — 프로그램이 죽어도 받은 데까지는 남는다
         self.n = 0
@@ -75,7 +75,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="셀 라이브 원시 기록 (슬라이스) — data/live_raw/<시각>.bin")
     ap.add_argument("--minutes", type=float, default=30.0, help="기록 시간 (기본 30분, Ctrl+C 로 먼저 끝낼 수 있다)")
     ap.add_argument("--qc-now", action="store_true", help="실시간 요약을 1초마다 qc_now.json(LOCALAPPDATA 아래 cellbench/live)에 쓴다. 끝나면 idle")
-    ap.add_argument("--part", choices=["A", "C"], default="A", help="실시간 요약의 파트 — A 셀 정지(기본) · C 레일만 움직임(모터 위치 탭을 받는다)")
+    ap.add_argument("--test", default="GNSS-STATIC", help="실시간 요약에 적을 시험 ID — GNSS-STATIC(기본) · GNSS-MOVE · IMU-STATIC · IMU-MOVE · IMU-FW. "
+                    "함께 돌리면 쉼표로(IMU-MOVE,IMU-FW). 레일 시험이 있으면 모터 위치 탭을 화면에 싣는다")
     ap.add_argument("--sky", choices=["auto", "simulator", "repeater", "terrace"], default="auto",
                     help="하늘 조건 — auto(기본)는 LabSat 이 재생 중이면 simulator(장면 · 기종까지), 아니면 미확인. 중계기 · 실외는 직접 준다")
     ap.add_argument("--corrections", default="미확인", help="보정(RTCM) 조건 한 줄 — 예: 'NTRIP 실제 기준국'")
@@ -90,7 +91,7 @@ def main() -> int:
         if args.qc_now:
             proc.console(f"하늘 조건 {sky}" + (f" · 장면 {scene}" if scene else "") + (f" · {sim['model']}" if sim else ""))
         qc = qc_live.QcLive(qc_live.layout(args.layout), time.time(), site=args.site, set_name=args.layout.split("-")[0],
-                            part=args.part, sky=sky, scene=scene, simulator=sim, corrections=args.corrections,
+                            tests=args.test, sky=sky, scene=scene, simulator=sim, corrections=args.corrections,
                             layout_name=args.layout) if args.qc_now else None
         mtap = qc_live.MotorTap() if args.qc_now else None   # 모터 프로그램이 흘리는 레일 위치 (돌지 않으면 조용하다)
         ref = qc_live.rail_ref() if args.qc_now else (None, None)

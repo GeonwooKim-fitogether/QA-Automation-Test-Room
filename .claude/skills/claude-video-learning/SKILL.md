@@ -44,7 +44,7 @@ Follow `reference/pipeline.md` exactly. The non-obvious, hard-won rules:
 ### Step 6 — Author the educational document
 Write `분석.html` using `reference/document-template.html` as the skeleton. Two pillars:
 
-**(a) Document architecture — Top-down, easy→hard, STEP-segmented.** Brief the reader like a CEO: conclusion first, details last. Number the sections as **STEPs**, each tagged with audience + reading time (e.g. `누구나 · 30초`, `실무 · 어려움`) so they stop at the depth they need. A clickable TOC + STEP banners + appendix replace collapsibles (PDF can't collapse). Typical flow: STEP 0 (30초 결론) → STEP 1 (큰 그림 + 대표 도식) → STEP 2 (핵심 개념) → STEP 3…N (단계별 심층, 도식 + 설명을 *풀어서* 서술 + "왜 중요한가") → 실습 재현 → 적용 포인트(사용자 맥락) → 부록. **Preserve detail** — expand explanations into prose; do not compress to bullet skeletons.
+**(a) Document architecture — Top-down, easy→hard, STEP-segmented.** Brief the reader like a decision-maker: conclusion first, details last. Number the sections as **STEPs**, each tagged with audience + reading time (e.g. `누구나 · 30초`, `실무 · 어려움`) so they stop at the depth they need. A clickable TOC + STEP banners + appendix replace collapsibles (PDF can't collapse). Typical flow: STEP 0 (30초 결론) → STEP 1 (큰 그림 + 대표 도식) → STEP 2 (핵심 개념) → STEP 3…N (단계별 심층, 도식 + 설명을 *풀어서* 서술 + "왜 중요한가") → 실습 재현 → 적용 포인트(사용자 맥락) → 부록. **Preserve detail** — expand explanations into prose; do not compress to bullet skeletons.
 
 **(b) Choose each figure's medium by WHERE THE VALUE LIVES — this is the core judgment of this skill.** Two media, two jobs:
 - **Concept / structure → reconstruct as inline SVG.** Architectures, taxonomies, workflows, relationships, mental models the speaker conveys verbally, or a slide that is itself a diagram. Redraw it clean in the document palette. See `reference/svg-diagrams.md` (shared style, global arrowhead marker, node-color classes, patterns: box-grid / flow / tree / node-link graph).
@@ -76,7 +76,7 @@ Append the row to `00_README.md`. Tell the user the folder layout: `[교육자�
 ## Key Principles (the why)
 
 - **Right medium per figure — concept vs. reality.** Redrawn SVG turns a slide diagram into a designed textbook; but for a live demo, the real screenshot is the value — it proves the software actually works, and abstracting it into boxes kills the impact. Ask each time: "is the value the CONCEPT (→ SVG) or seeing the ACTUAL screen (→ cleaned capture)?" Either way, accuracy comes from first *looking* at the hi-res frame.
-- **Progressive depth.** Readers have different needs; the STEP/audience-tag structure lets one document serve a CEO (STEP 0–1) and an implementer (through the appendix). Order easy→hard, conclusion-first.
+- **Progressive depth.** Readers have different needs; the STEP/audience-tag structure lets one document serve a decision-maker (STEP 0–1) and an implementer (through the appendix). Order easy→hard, conclusion-first.
 - **Detail is the point.** This is a learning artifact, not a teaser. Expand the speaker's reasoning; keep the actionable specifics (queries, schemas, parameters).
 - **Robust over clever.** Most failures are environmental (platform, encoding, rate-limits, file paths). Follow the `reference/pipeline.md` gotchas literally.
 - **Verify what's silent.** Always rasterize and look — SVG/render bugs don't throw.

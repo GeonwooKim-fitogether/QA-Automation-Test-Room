@@ -1,5 +1,5 @@
 {
-  "$comment": "자산 그래프 — 창고 자산들 사이의 '함께 움직여야 하는' 관계(bundles)와 '가리키는' 관계(references)를 기계가 읽게 선언한 정본. 검사는 asset-graph-check.mjs 가 한다. 프로즈에만 있던 의존(예: db-write 규칙은 훅·설정과 셋이 한 몸)을 여기로 옮겨, 반쪽만 배포되거나 참조가 죽는 것을 기계가 잡는다.",
+  "$comment": "자산 그래프 — Template 저장소 자산들 사이의 '함께 움직여야 하는' 관계(bundles)와 '가리키는' 관계(references)를 기계가 읽게 선언한 정본. 검사는 asset-graph-check.mjs 가 한다. 프로즈에만 있던 의존(예: db-write 규칙은 훅·설정과 셋이 한 몸)을 여기로 옮겨, 반쪽만 배포되거나 참조가 죽는 것을 기계가 잡는다.",
   "bundles": [
     {
       "name": "db-write-guard",
@@ -7,38 +7,16 @@
       "members": [
         ".claude/rules/db-write-permission.md",
         ".claude/hooks/sql-write-guard.py",
-        ".claude/hooks/sql-write-guard.test.py"
-      ]
-    },
-    {
-      "name": "rule-appendix-upstream-first",
-      "reason": "규범 코어가 부록을 링크한다 — 코어만 있고 부록이 없으면 죽은 링크",
-      "members": [
-        ".claude/rules/upstream-first.md",
-        ".claude/rules/reference/upstream-first-history.md"
-      ]
-    },
-    {
-      "name": "rule-appendix-db-write",
-      "reason": "규범 코어가 부록을 링크한다",
-      "members": [
-        ".claude/rules/db-write-permission.md",
-        ".claude/rules/reference/db-write-permission-history.md"
-      ]
-    },
-    {
-      "name": "rule-appendix-migration-naming",
-      "reason": "규범 코어가 부록을 링크한다",
-      "members": [
-        ".claude/rules/migration-naming.md",
-        ".claude/rules/reference/migration-naming-history.md"
+        ".claude/hooks/sql-write-guard.test.py",
+        ".claude/hooks/dev-verify-reminder.py",
+        ".claude/hooks/dev-verify-reminder.test.py"
       ]
     },
     {
       "name": "lessons-backport",
       "reason": "규약(규칙)과 수확기(워크플로)는 한 몸 — 규칙만 있으면 수확이 없고, 수확기만 있으면 기록 규약이 없다",
       "members": [
-        ".claude/rules/lessons-backport.md",
+        ".claude/rules/ledger.md",
         ".claude/workflows/backport-harvest.js"
       ]
     },
@@ -61,49 +39,50 @@
       ]
     },
     {
-      "name": "rule-appendix-past-decisions",
-      "reason": "규범 코어가 부록을 링크한다",
-      "members": [
-        ".claude/rules/past-decisions.md",
-        ".claude/rules/reference/past-decisions-history.md"
-      ]
-    },
-    {
       "name": "branch-guard",
       "reason": "규칙만 내려가고 훅이 없으면 세션=브랜치=PR 이 강제되지 않는 글만 남는다 — v1 이 그랬다",
       "members": [
-        ".claude/rules/branch-pr-naming.md",
+        ".claude/rules/ledger.md",
         ".claude/hooks/branch-guard.py",
         ".claude/hooks/branch-guard.test.py"
       ]
     },
     {
-      "name": "environment-separation",
-      "reason": "환경 분리 규칙과 상세 실행서가 함께 움직여야 규범과 실제 도입 절차가 갈라지지 않는다",
+      "name": "terms-guard",
+      "reason": "규칙만 내려가고 훅이 없으면 정한 말 밖의 말이 막히지 않는 글만 남는다",
       "members": [
-        ".claude/rules/environment-separation.md",
-        ".claude/rules/reference/environment-separation-runbook.md"
+        ".claude/rules/ledger.md",
+        ".claude/hooks/terms-guard.py",
+        ".claude/hooks/terms-guard.test.py"
       ]
     },
     {
-      "name": "parallel-work",
-      "reason": "병렬 진행 규칙의 코어와 태어난 사고 부록이 함께 움직여야 규범과 근거가 갈라지지 않는다",
+      "name": "report-format-guard",
+      "reason": "양식 검사 훅과 생성기 견본은 한 몸이다. 생성기가 붙이는 양식 이름 · 버전을 훅이 대조하므로, 한쪽만 있으면 보고 표가 통과할 길이 없거나 검사가 없다",
       "members": [
-        ".claude/rules/parallel-work.md",
-        ".claude/rules/reference/parallel-work-history.md"
+        ".claude/rules/ledger.md",
+        ".claude/hooks/report-format-guard.py",
+        ".claude/hooks/report-format-guard.test.py",
+        ".claude/workflows/report-render.py"
+      ]
+    },
+    {
+      "name": "adversarial-gates",
+      "reason": "검토 단계 규칙과 공격자·심판·수동 호출은 한 몸 — 규칙만 있으면 공격할 담당이 없고, 담당만 있으면 통과 기준이 없다",
+      "members": [
+        ".claude/rules/ledger.md",
+        ".claude/agents/red-team.md",
+        ".claude/agents/plan-arbiter.md",
+        ".claude/commands/red-team.md"
       ]
     }
   ],
   "references": [
     {
-      "from": ".claude/rules/stake-calibration.md",
-      "to": ".claude/rules/escalation.md",
-      "optional": false
-    },
-    {
-      "from": ".claude/rules/stake-calibration.md",
-      "to": ".claude/rules/lessons-backport.md",
-      "optional": false
+      "from": ".claude/rules/environment-separation.md",
+      "to": "docs/environment-separation-runbook.md",
+      "optional": true,
+      "$comment": "실행서는 원장 v1.5 에서 rules 밖 docs/ 로 옮겼다(원장 11장). docs/ 는 동기화되지 않아 하위 저장소에서는 없는 것이 정상 — 경고로만 본다"
     },
     {
       "from": ".claude/commands/orchestrate.md",
@@ -144,17 +123,32 @@
     },
     {
       "from": ".claude/rules/past-decisions.md",
-      "to": ".claude/rules/escalation.md",
+      "to": ".claude/rules/ledger.md",
       "optional": false
     },
     {
-      "from": ".claude/rules/parallel-work.md",
-      "to": ".claude/rules/stake-calibration.md",
+      "from": ".claude/rules/fitogether-ui-standard.md",
+      "to": ".claude/commands/orchestrate.md",
       "optional": false
     },
     {
-      "from": ".claude/rules/parallel-work.md",
-      "to": ".claude/rules/escalation.md",
+      "from": ".claude/commands/orchestrate.md",
+      "to": ".claude/rules/fitogether-ui-standard.md",
+      "optional": false
+    },
+    {
+      "from": ".claude/agents/kimdesigner.md",
+      "to": ".claude/rules/fitogether-ui-standard.md",
+      "optional": false
+    },
+    {
+      "from": ".claude/agents/kimdeveloper.md",
+      "to": ".claude/rules/fitogether-ui-standard.md",
+      "optional": false
+    },
+    {
+      "from": ".claude/skills/ceo-brief/SKILL.md",
+      "to": ".claude/rules/ledger.md",
       "optional": false
     }
   ]

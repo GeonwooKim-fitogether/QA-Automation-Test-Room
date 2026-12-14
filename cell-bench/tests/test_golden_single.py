@@ -128,6 +128,8 @@ def test_g11_cloud_board_queries():
     if RECORD:
         path.write_text(json.dumps(got, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         pytest.skip("골든 녹화")
+    # 2026-12-03 다시 녹화(fix/board-cloud-egress): 지금 사이클 표본 · 사건을 새로 생긴 줄만 받는 질의 두 줄이 늘었다(전송량 초과로 막힌 뒤).
+    # 같은 녹화에 main 에서 이미 빠져 있던 두 줄(bench_fg_cycle · rail_now)도 함께 들어갔다 — 그 전부터 이 검사는 main 에서 실패하고 있었다
     assert got == json.loads(path.read_text(encoding="utf-8"))
     assert not any("bench_health" in q and ("set_id" in q or "bs(" in q) for q in got)   # 신호등 표에는 세트 칸이 없다 (B-M2)
     # 10단계(다중 세트)에서 측정 표 질의가 ${b} → ${bs(k)} 로 바뀌었다 — 골든을 다시 녹화했다. bs 는 판 1(마이그레이션 전)이면

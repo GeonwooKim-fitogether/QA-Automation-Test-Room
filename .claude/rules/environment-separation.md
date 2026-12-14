@@ -1,3 +1,12 @@
+---
+paths:
+  - ".env*"
+  - "**/environment-map.md"
+  - "docker-compose*.yml"
+  - "templates/webapp-environment/**"
+  - "supabase/**"
+  - "**/*.sql"
+---
 # 환경 분리 규칙 — 실험 장소와 운영 장소를 섞지 않는다
 
 > 한 줄 요지: **데이터베이스나 외부 서비스를 바꾸기 전에 대상 환경을 먼저 밝힌다. 로컬은 자유롭게 실험하고, 개발·스테이징은 정해진 통로로 검증하며, 운영은 버전 관리된 변경안·백업/복구 계획·사람 승인이 모두 있을 때만 바꾼다.**
@@ -25,8 +34,8 @@
 
 - local DB는 테스트 목적에 맞게 만들고 지울 수 있다.
 - development와 staging은 저장소가 정한 스크립트나 워크플로로만 바꾼다.
-- production에는 직접 SQL을 입력하지 않는다. 기존 [데이터베이스 쓰기 규칙](./db-write-permission.md)의 일회용 승인 관문을 따른다.
+- production에는 직접 SQL을 입력하지 않는다. 기존 [데이터베이스 쓰기 규칙](./db-write-permission.md)의 일회용 승인 단계를 따른다.
 - 승인 파일·토큰·운영 자격증명을 스스로 만들거나 우회하지 않는다.
 - 적용 성공만 확인하지 말고, 서비스 읽기 경로와 핵심 쿼리가 정상인지까지 검증한다.
 
-자세한 도입 절차와 장애 대응은 [환경 분리 실행서](./reference/environment-separation-runbook.md)에 있다.
+자세한 도입 절차와 장애 대응은 [환경 분리 실행서](../../docs/environment-separation-runbook.md)에 있다.

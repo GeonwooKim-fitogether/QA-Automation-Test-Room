@@ -1,7 +1,7 @@
 export const meta = {
   name: 'backport-harvest',
-  description: '교훈 백포트 수확 — 하위 저장소들의 docs/lessons.md를 읽어 항목을 모으고, 4분류(승인 후보/보류/폐기/추가검토) 초안을 만든다. 창고 반영은 이 워크플로가 하지 않는다 — 초안을 사람 승인 게이트에 올리는 것까지가 역할이다.',
-  whenToUse: '창고 세션에서 주기적으로(또는 하위 저장소들에 lessons가 쌓였다고 판단될 때) 돌린다. args.repos로 읽을 저장소 루트 경로 배열을 넘긴다. 규약은 .claude/rules/lessons-backport.md가 정본이다.',
+  description: '교훈 백포트 수확 — 하위 저장소들의 docs/lessons.md를 읽어 항목을 모으고, 4분류(승인 후보/보류/폐기/추가검토) 초안을 만든다. Template 저장소 반영은 이 워크플로가 하지 않는다 — 초안을 사람 승인 게이트에 올리는 것까지가 역할이다.',
+  whenToUse: 'Template 저장소 세션에서 주기적으로(또는 하위 저장소들에 lessons가 쌓였다고 판단될 때) 돌린다. args.repos로 읽을 저장소 루트 경로 배열을 넘긴다. 규약은 .claude/rules/ledger.md 부록 E(교훈 · 수확 줄)가 정본이다.',
   phases: [
     { title: '수집', detail: '저장소별로 docs/lessons.md 항목을 구조화해 걷는다' },
     { title: '분류', detail: '전체를 한 눈에 놓고 중복을 합치고 4분류 초안을 만든다' },
@@ -63,7 +63,7 @@ phase('분류')
 // 분류는 전체를 한 눈에 놓아야 중복 병합과 "N건 누적" 판정이 가능하므로 배리어가 정당하다.
 const draft = await agent(
   `다음은 여러 저장소의 교훈(lessons) 항목이다:\n${JSON.stringify(all, null, 2)}\n\n` +
-  `.claude/rules/lessons-backport.md 의 4분류 기준으로 초안을 만들어라. ` +
+  `4분류(승인 후보 · 보류 · 폐기 · 추가검토, 원장 .claude/rules/ledger.md 부록 E) 기준으로 초안을 만들어라. ` +
   `같은 패턴이 2개 저장소 이상 또는 2건 이상이면 승인 후보(approve), 1건뿐이면 보류(defer), ` +
   `저장소 특화나 진단 오류는 폐기(reject), 판단이 갈리면 추가검토(review). ` +
   `각 배열 원소는 "제목 — 근거 1문장 (출처: repo/날짜)" 형식의 문자열로 쓴다. 중복 항목은 하나로 합쳐 출처를 병기한다.`,
@@ -72,4 +72,4 @@ const draft = await agent(
 
 return { collectedCount: all.length, draft }
 // 다음 단계(워크플로 밖, 사람 개입): 초안을 결정 카드/아티팩트로 게시하고,
-// 승인된 항목만 창고에 항목별 커밋으로 반영한다. 자동 반영 금지.
+// 승인된 항목만 Template 저장소에 항목별 커밋으로 반영한다. 자동 반영 금지.

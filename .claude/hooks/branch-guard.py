@@ -3,8 +3,8 @@
 
 ## 왜 이 훅이 필요한가
 
-브랜치·PR 이름 규칙(`.claude/rules/branch-pr-naming.md`)은 2026-09-22 에 만들어졌지만
-글로만 있었습니다. 일주일 뒤 창고 자신을 재니 원격 브랜치 50개 중 24개가 머지된 채
+브랜치·PR 이름 규칙(지금은 원장 `.claude/rules/ledger.md` 부록 C 브랜치·PR 줄)은 2026-09-22 에 만들어졌지만
+글로만 있었습니다. 일주일 뒤 Template 저장소 자신을 재니 원격 브랜치 50개 중 24개가 머지된 채
 남아 있었고, 한 브랜치에서 PR 을 5~7개씩 연 세션이 셋이었습니다. 규칙이 지켜지지
 않은 것이 아니라, 지켜지게 만드는 장치가 없었습니다. 이 훅이 그 장치입니다.
 
@@ -67,7 +67,7 @@ import sys
 BASH_TOOL = "Bash"
 UNLOCK_FILENAME = "branch-unlock"
 STATE_DIRNAME = os.path.join("state", "branch-guard")
-RULE_PATH = ".claude/rules/branch-pr-naming.md"
+RULE_PATH = ".claude/rules/ledger.md"
 
 # 브랜치 이름 형식 — 규칙 1절. 종류 여섯 중 하나, 슬래시, 영문 소문자·숫자·하이픈.
 KINDS = ("feat", "fix", "mig", "refactor", "docs", "chore")
@@ -355,9 +355,11 @@ def emit(decision: str, reason: str) -> None:
 
 
 def main() -> int:
-    # Windows 콘솔(cp949)에서는 판정문의 일부 글자가 인코딩되지 않아 훅 자체가 죽는다.
-    # 판정은 JSON 으로 Claude Code 가 읽으므로 UTF-8 로 고정한다.
-    for stream in (sys.stdout, sys.stderr):
+    # 한국어 Windows 는 파이프의 기본 인코딩이 cp949 다. 그대로 두면 판정문의 줄표(—) 같은
+    # 글자를 내보내다 훅이 죽고(exit 1 — Claude Code 는 판정 없이 도구를 그대로 실행한다),
+    # 입력의 한글이 깨져 명령·경로 대조가 빗나간다. Claude Code 는 UTF-8 JSON 으로 주고받으므로
+    # 세 통로를 모두 UTF-8 로 고정한다. (2026-11-09 실측, 원장 부록 C 훅 줄)
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):

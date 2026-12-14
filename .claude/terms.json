@@ -1,0 +1,18 @@
+{
+  "$comment": "원장 금지어 용어표. 원장(.claude/rules/ledger.md) 6장 「금지어는 용어표 banned」의 banned 가 이 파일이다. terms-guard.py 가 banned 의 말을 Write · Edit · Artifact 에서 막는다. 항목을 더하거나 지우는 것은 원장 개정과 같이 Draft PR 로만 한다.",
+  "agreed": [
+    {"term": "Template 저장소", "meaning": "공용 자산의 단일 원본 저장소(Template-repository)", "source": "원장 7장"},
+    {"term": "검토 단계", "meaning": "기획 · 개발 결과 · 보고 세 곳의 독립 검토", "source": "원장 부록 C"},
+    {"term": "진행상황 보고", "meaning": "한 프로젝트의 로드맵 · 완료 · 진행 중 · 다음 할 일 보고", "source": "원장 4장"}
+  ],
+  "banned": [
+    {"word": "창고", "instead": "Template 저장소", "decision": "원장 v1.4 6장 용어표 (2026-12-11 건우님 승인)"},
+    {"word": "넓힘", "instead": "권한 확대", "decision": "원장 v1.4 6장 용어표 (2026-12-11 건우님 승인)"},
+    {"word": "관문", "instead": "검토 단계", "decision": "원장 v1.4 6장 용어표 (2026-12-11 건우님 승인)"},
+    {"word": "CEO", "instead": "건우님", "decision": "원장 v1.4 6장 용어표 (2026-12-11 건우님 승인)"},
+    {"word": "결정 대기", "instead": "건우님 확인", "decision": "원장 v1.4 6장 용어표 (2026-12-11 건우님 승인)"},
+    {"word": "판", "pattern": "(?<![가-힣])판(?![가-힣])", "instead": "버전", "decision": "원장 v1.4 6장 용어표 (2026-12-11 건우님 승인)"},
+    {"word": "현황판", "instead": "진행상황 보고", "decision": "원장 v1.4 6장 용어표 (2026-12-11 건우님 승인)"}
+  ],
+  "exclude": ["docs/lessons.md", "wayfinder/docs/unified.md", "wayfinder/docs/inventory.csv"]
+}
