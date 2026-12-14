@@ -19,6 +19,7 @@ data/alert_ack.json. 계속 도는 모드로 시작하면 시험 알림을 1건 
 시험망의 플러그도 10분마다 찾아(plug.discover_plugs — 등록된 플러그에는 접속하지 않는다) data/plugs.json 에 둔다 — 세트 등록 화면의 재료.
 심박 보드(firmware/hr-sim)는 45초마다 짝 표에 있는 것만 USB 로 상태 줄을 읽어 data/hr_boards.json 에 둔다(cellbench/hr.BoardWatch, 계속 도는 모드만).
 모의(--dry-run)는 플러그를 찾지 않는다.
+1시간마다 tools/ftg_pack.py 를 창 없이 띄워 끝난 사이클의 셀 기록(FTG)을 .bin.xz 로 줄인다(결과는 data/ftg_pack.log). 모의는 띄우지 않는다.
 """
 from __future__ import annotations
 
@@ -192,7 +193,9 @@ def make_deps_factory(dry: bool, log, sender=None, cloud=None):
                                                  data / "engine_stderr.txt"),
             alerter=alerter_for(cfg, data), scan=proc.scan_others, boot_t=proc.boot_time(),
             publish_health=lambda h: cloud_for(cfg, data).health(h), scan_plugs=scan_plugs, plug_read=plug_read,
-            plug_on_mac=plug_on_mac, plug_read_mac=plug_read_mac, plug_recharge_mac=plug_recharge_mac, **reads)
+            plug_on_mac=plug_on_mac, plug_read_mac=plug_read_mac, plug_recharge_mac=plug_recharge_mac,
+            pack_ftg=lambda: proc.spawn([py, str(ROOT / "tools" / "ftg_pack.py"), "--data", str(data)], ROOT,
+                                        data / "ftg_pack_stderr.txt"), **reads)
 
     make.alerter_for = alerter_for          # main 이 시작 시험 알림에 쓴다
     make.cloud_for = cloud_for
