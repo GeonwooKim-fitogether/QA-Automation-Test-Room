@@ -14,7 +14,7 @@ QA 검증에서 가장 새기 쉬운 결함은 **"화면엔 뜨는데 정작 작
 
 그래서 구성은 이렇게 나뉜다.
 
-- **범용 코어(스택 무관, 창고 정본으로 모든 저장소가 공유):**
+- **범용 코어(스택 무관, Template 저장소 정본으로 모든 저장소가 공유):**
   1. `scripts/mint-auth-state.mjs` — 세션 발급 드라이버. provider 를 골라 `mint()` 로 인증 쿠키를 받고, 그걸 Playwright storageState 파일로 조립해 저장한다.
   2. `scripts/authenticated-write-check.mjs` — 인증 도달을 확인하고(로그인 화면으로 안 튕기는지), 실제 쓰기는 저장소별 **쓰기 프로브**(플러그인)로 검증한다.
   3. `scripts/mint-auth-state.selftest.mjs` — 선택된 provider 의 오프라인 자기검증을 불러 배관이 맞는지 네트워크 없이 확인한다.

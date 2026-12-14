@@ -5,8 +5,8 @@
 
 보고할 때마다 표를 새로 만들면 앞에서 합의한 칸이 사라지고, 칸에 문장이 들어가
 한눈에 읽히지 않습니다. 하루 동안 같은 지적이 반복되고 장비 운전이 0회였던 사고가
-있었습니다(2026-11-13). 경위는 `.claude/rules/reference/report-format-history.md` 에
-있습니다. 그래서 표마다 어느 양식의 몇 번째 버전인지 적게 하고, 양식 파일과 대조합니다.
+있었습니다(2026-11-13). 규칙은 원장 `.claude/rules/ledger.md` 부록 B 표 양식 줄입니다.
+그래서 표마다 어느 양식의 몇 번째 버전인지 적게 하고, 양식 파일과 대조합니다.
 
 ## 무엇을 읽나
 
@@ -243,7 +243,7 @@ def emit(decision: str, reason: str) -> None:
 
 def main() -> int:
     # 한국어 Windows 의 파이프 기본 인코딩(cp949)에서 훅이 죽으면 판정 없이 도구가 실행된다.
-    # 세 통로를 모두 UTF-8 로 고정한다. (2026-11-09 실측, 규칙 부록 db-write-permission-history.md)
+    # 세 통로를 모두 UTF-8 로 고정한다. (2026-11-09 실측, 원장 부록 C 훅 줄)
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")

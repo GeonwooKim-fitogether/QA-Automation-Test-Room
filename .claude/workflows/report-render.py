@@ -3,7 +3,7 @@
 
 보고 표를 손으로 짜지 않고, 양식 파일과 값 파일을 이 생성기에 넘겨 그린다. 그러면
 보고할 때마다 틀이 바뀌지 않고, 표에 양식 이름과 버전이 붙어
-`report-format-guard.py` 의 검사를 통과한다. 규칙은 `.claude/rules/report-format.md` 3절.
+`report-format-guard.py` 의 검사를 통과한다. 규칙은 `.claude/rules/ledger.md` 부록 B 표 양식 줄.
 
     python .claude/workflows/report-render.py <양식.json> <값.json> [-o 출력.html] [--fragment]
 

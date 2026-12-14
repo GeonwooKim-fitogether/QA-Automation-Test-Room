@@ -20,7 +20,7 @@ flowchart TD
   classDef ext fill:#3a2f18,stroke:#c9a24a,color:#f0dfb8,stroke-dasharray:5 3;
   classDef made fill:#173a26,stroke:#3fae63,color:#c8f0d5,stroke-width:2px;
 
-  COMM["communication.md · 어투 규칙"]:::ext
+  COMM["ledger.md · 원장 문장 규칙"]:::ext
   SKILL["SKILL.md · 방법·교본"]:::inlist
   ORC["orchestrator.md · 관리자"]:::inlist
   L1["l1-naive-user.md · 일꾼(지형)"]:::inlist

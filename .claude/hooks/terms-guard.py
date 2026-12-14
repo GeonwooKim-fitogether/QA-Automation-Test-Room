@@ -6,7 +6,7 @@
 정한 말을 풀어 쓰거나 바꿔 부르거나 혼자 지은 말을 쓰면, 보고를 읽을 때마다 사람이
 다시 해석해야 합니다. 같은 지적이 하루에 여러 번 반복된 사고가 있었고(2026-11-13),
 원칙은 이미 글로 있었습니다. 글은 읽혀야 작동하므로, 쓰는 순간 막는 장치로 옮깁니다.
-경위는 `.claude/rules/reference/report-format-history.md` 에 있습니다.
+규칙은 원장 `.claude/rules/ledger.md` 6장 용어표 줄입니다.
 
 ## 무엇을 읽나
 
@@ -231,7 +231,7 @@ def main() -> int:
     # 한국어 Windows 는 파이프의 기본 인코딩이 cp949 다. 그대로 두면 판정문의 글자를
     # 내보내다 훅이 죽고(exit 1, Claude Code 는 판정 없이 도구를 그대로 실행한다),
     # 입력의 한글이 깨져 금지어 대조가 빗나간다. 세 통로를 모두 UTF-8 로 고정한다.
-    # (2026-11-09 실측, 규칙 부록 db-write-permission-history.md)
+    # (2026-11-09 실측, 원장 부록 C 훅 줄)
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")

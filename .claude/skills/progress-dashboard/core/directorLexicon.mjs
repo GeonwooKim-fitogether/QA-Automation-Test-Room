@@ -39,12 +39,12 @@ export const HCP_PLAIN = {
  */
 export const TICKET_TYPE_PLAIN = {
   "F-item":   "기능",
-  "Gate":     "관문",
+  "Gate":     "검토 단계",
   "HCP Gate": "🛑 보안 게이트",
   "Task":     "작업",
   "Meta":     "🔬 시스템 개선 후보",
   "Record":   "📜 결정 기록",
-  "Queue":    "⏳ 결정 대기",
+  "Queue":    "⏳ 건우님 확인",
 };
 
 /**
