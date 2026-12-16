@@ -39,6 +39,15 @@
       ]
     },
     {
+      "name": "ledger-refresh",
+      "reason": "원장만 바뀌고 훅이 없으면 열려 있는 세션은 옛 원장대로 일한다 — 세션 도중 바뀐 원장을 UserPromptSubmit 훅이 넣어 준다",
+      "members": [
+        ".claude/rules/ledger.md",
+        ".claude/hooks/ledger-refresh.py",
+        ".claude/hooks/ledger-refresh.test.py"
+      ]
+    },
+    {
       "name": "branch-guard",
       "reason": "규칙만 내려가고 훅이 없으면 세션=브랜치=PR 이 강제되지 않는 글만 남는다 — v1 이 그랬다",
       "members": [
